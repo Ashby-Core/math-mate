@@ -1,7 +1,6 @@
 import { SupabaseClient } from "@supabase/supabase-js";
 import { ProblemStatus } from "@/app/types";
 import {
-  GapEntry,
   Phase,
   PersistedTutoringState,
   SessionStatus,
@@ -46,7 +45,9 @@ function toSessionRow(row: {
     id: row.id,
     phase: row.phase as Phase,
     status: row.status as SessionStatus,
-    gapState: (row.gap_state ?? { gaps: [] }) as { gaps: GapEntry[] },
+    // Typed off the state machine's own declaration so the jsonb shape can't
+    // drift from it; `fromPersisted` owns the defaults for anything missing.
+    gapState: (row.gap_state ?? { gaps: [] }) as PersistedTutoringState["gapState"],
     solveAttemptRecorded: row.solve_attempt_recorded ?? false,
     completionSummary: row.completion_summary ?? null,
   };

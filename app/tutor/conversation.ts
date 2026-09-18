@@ -70,6 +70,7 @@ function turnContext(
     currentGap: currentGap(state),
     resolvedCount: state.gaps.filter((g) => g.resolved).length,
     totalGaps: state.gaps.length,
+    gapStage: state.gapStage,
     valueMatchesFinalAnswer,
   };
 }
@@ -276,15 +277,20 @@ export async function handleTurn(
   }
 
   // Mastery writes are live per-turn, not deferred to completion (TS-5):
-  // - gap_check: every judged GAP_ATTEMPT is a real single-topic data point,
-  //   correct or not — the tutor's follow-up question is still meaningful.
+  // - gap_check: a judged GAP_ATTEMPT is a real single-topic data point when the
+  //   tutor asked about the gap itself — the `probe` and `recheck` stages. It is
+  //   skipped mid-`reteach`, where the tutor is grading its own intermediate
+  //   sub-step: that question is narrower than the topic, so scoring it at topic
+  //   level is noise. Skipping is deliberately not the same as writing the gate's
+  //   verdict — recording a factually correct answer as wrong would depress
+  //   mastery and make the topic MORE likely to classify as a gap later.
   // - solve: SOLVE_ATTEMPT is graded against the problem's fixed final answer
   //   regardless of what the tutor actually asked, so a correct intermediate
   //   scaffolding step is guaranteed `correct: false` by design — that's judge
   //   noise, not a real gap. Write once, on the first judged attempt of the
   //   session (whatever its correctness), then suppress further writes.
   let masteryUpdated = false;
-  if (event?.type === "GAP_ATTEMPT") {
+  if (event?.type === "GAP_ATTEMPT" && state.gapStage !== "reteach") {
     const topicId = currentGap(state)?.topicId;
     if (topicId) {
       await updateMasteryCounts(

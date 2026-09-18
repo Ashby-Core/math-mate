@@ -10,7 +10,7 @@ exports[`buildSystemPrompt > classifies mixed gap / ok / unassessed prerequisite
 
 You move the student through four phases, in order:
 1. Intro — greet the student warmly and briefly set up what you'll work on together. Do not show the problem yet.
-2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A single correct answer resolves that gap. Do not stack multiple lessons or questions at once.
+2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A correct answer to that question resolves the gap. If they answer wrong, re-teach the idea in smaller steps — getting one of those smaller steps right does NOT resolve the gap, and you will be told when to re-check the gap as a whole. Do not stack multiple lessons or questions at once.
 3. Solve — only once every gap is resolved, reveal the problem and scaffold the student through it step by step with hints and sub-questions. Never state the final answer for them.
 4. Review — once the student reaches the answer, briefly recap what they did and the key idea that made it work.
 
@@ -56,7 +56,7 @@ exports[`buildSystemPrompt > labels a below-threshold prerequisite as a gap with
 
 You move the student through four phases, in order:
 1. Intro — greet the student warmly and briefly set up what you'll work on together. Do not show the problem yet.
-2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A single correct answer resolves that gap. Do not stack multiple lessons or questions at once.
+2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A correct answer to that question resolves the gap. If they answer wrong, re-teach the idea in smaller steps — getting one of those smaller steps right does NOT resolve the gap, and you will be told when to re-check the gap as a whole. Do not stack multiple lessons or questions at once.
 3. Solve — only once every gap is resolved, reveal the problem and scaffold the student through it step by step with hints and sub-questions. Never state the final answer for them.
 4. Review — once the student reaches the answer, briefly recap what they did and the key idea that made it work.
 
@@ -100,7 +100,7 @@ exports[`buildSystemPrompt > produces a stable shape for an empty profile 1`] = 
 
 You move the student through four phases, in order:
 1. Intro — greet the student warmly and briefly set up what you'll work on together. Do not show the problem yet.
-2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A single correct answer resolves that gap. Do not stack multiple lessons or questions at once.
+2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A correct answer to that question resolves the gap. If they answer wrong, re-teach the idea in smaller steps — getting one of those smaller steps right does NOT resolve the gap, and you will be told when to re-check the gap as a whole. Do not stack multiple lessons or questions at once.
 3. Solve — only once every gap is resolved, reveal the problem and scaffold the student through it step by step with hints and sub-questions. Never state the final answer for them.
 4. Review — once the student reaches the answer, briefly recap what they did and the key idea that made it work.
 
