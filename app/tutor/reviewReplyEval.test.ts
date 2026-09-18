@@ -72,6 +72,7 @@ describe.skipIf(!ENABLED)("Sonnet review-phase reply", () => {
       currentGap: null,
       resolvedCount: 0,
       totalGaps: 0,
+      gapStage: "probe",
     });
 
     // Exactly the transcript from the manual repro: the tutor's last real
@@ -110,6 +111,7 @@ describe.skipIf(!ENABLED)("Sonnet review-phase reply", () => {
       currentGap: null,
       resolvedCount: 0,
       totalGaps: 0,
+      gapStage: "probe",
       valueMatchesFinalAnswer: true,
     });
 
@@ -189,6 +191,7 @@ describe.skipIf(!ENABLED)("Sonnet review-phase reply", () => {
         currentGap: currentGap(state),
         resolvedCount: state.gaps.filter((g) => g.resolved).length,
         totalGaps: state.gaps.length,
+        gapStage: state.gapStage,
         valueMatchesFinalAnswer,
       };
     }
@@ -240,11 +243,22 @@ describe.skipIf(!ENABLED)("Sonnet review-phase reply", () => {
     studentMessage =
       "Substitution means replacing the whole expression with the value of x, so f(x) just becomes 2.";
     state = advance(state, { type: "GAP_ATTEMPT", correct: false });
-    expect(state.phase).toBe("gap_check"); // stays open, tutor nudges
+    expect(state.phase).toBe("gap_check"); // stays open, tutor re-teaches
+    expect(state.gapStage).toBe("reteach");
     reply = await tutorReply(state, history, studentMessage);
     history.push({ role: "user", content: studentMessage }, { role: "assistant", content: reply });
 
-    // Gap check, correct answer.
+    // Gap check, correct answer to one of the re-teach's sub-questions. This
+    // does NOT resolve the gap (issue #50) — it earns a re-check instead, so
+    // the transcript picks up the extra turn a real session would have.
+    studentMessage = "3(2) + 2, so you'd work out 3 times 2 first.";
+    state = advance(state, { type: "GAP_ATTEMPT", correct: true });
+    expect(state.phase).toBe("gap_check");
+    expect(state.gapStage).toBe("recheck");
+    reply = await tutorReply(state, history, studentMessage);
+    history.push({ role: "user", content: studentMessage }, { role: "assistant", content: reply });
+
+    // Gap check, correct answer to the re-check question — now it resolves.
     studentMessage =
       "Substitution means replacing every x in the expression with its given value, so 3x + 2 becomes 3(2) + 2 before you simplify.";
     state = advance(state, { type: "GAP_ATTEMPT", correct: true });
