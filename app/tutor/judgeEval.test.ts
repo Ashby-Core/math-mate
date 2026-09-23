@@ -3,11 +3,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { judgeTurn } from "./judge";
 
-// Live-model eval for the solve-phase judge. Unlike judge.test.ts (which mocks
-// the client and can only assert prompt content / the deterministic
-// isFinalAttempt gate), this calls the real model, so it's the only thing that
-// can verify the part still left to the model: isAttempt classification and
-// math-equivalence judgment.
+// Live-model eval for the per-turn judge, in both of its phases. Unlike
+// judge.test.ts (which mocks the client and can only assert prompt content /
+// the deterministic isFinalAttempt gate), this calls the real model, so it's
+// the only thing that can verify the part still left to the model: isAttempt
+// classification and math-equivalence judgment.
 //
 // Earlier revisions of this fix tried to have the model itself infer whether
 // the tutor's last question was asking for the overall final answer versus an
@@ -27,6 +27,21 @@ import { judgeTurn } from "./judge";
 //
 // Each fixture is sampled RUNS times because the judge call does not pin
 // temperature — a split result is itself a finding, not noise to average away.
+//
+// The gap_check fixtures were added alongside the gap stage gate and earned
+// their keep immediately. Against the two-boolean schema solve uses, the judge
+// graded a plainly wrong answer ("14" to "if g(x) = 4x + 3, what is g(2)?") as
+// CORRECT 3/8 and 4/8 — enough to clear a gap the student had not cleared.
+// gap_check has no answer key (the tutor invents its own question), so the
+// judge has to solve that question before it can grade the reply, and a
+// two-boolean structured output left it nowhere to do so; rewording the prompt
+// alone did not move the number across three variants. Giving it an
+// `expectedAnswer` field to fill in first took the wrong-value fixture to 0/10
+// — but made it demand a computed value from explanation questions, failing
+// correct prose 0/8. Wording `correct` to grade against what the TUTOR asked,
+// rather than against everything expectedAnswer happens to mention, resolved
+// both. Every fixture here ran as expected 5/5 when that landed, and 10/10 on
+// a longer run of the cases below.
 
 const ENABLED = process.env.JUDGE_EVAL === "1";
 const RUNS = Number(process.env.JUDGE_EVAL_RUNS ?? 5);
@@ -105,6 +120,95 @@ const FIXTURES: Fixture[] = [
   },
 ];
 
+// gap_check fixtures. Unlike solve, this branch has no ground-truth answer to
+// grade against — the tutor invents its follow-up question on the fly, so the
+// judge sees only the topic name and the transcript.
+//
+// Note what the second fixture asserts: a correct answer to one of the tutor's
+// intermediate re-teach sub-questions is `correct: true`. That is deliberate,
+// not an oversight. Whether such an answer should CLEAR the gap is decided
+// deterministically by `gapStage` in the state machine, never by this prompt —
+// asking a model to tell a whole-topic check from a sub-step by reading the
+// transcript is exactly the inference a run of this eval disproved on the solve
+// side. The judge's job here is only "is this answer right".
+type GapFixture = {
+  name: string;
+  topicName: string;
+  tutorAsked: string;
+  studentMessage: string;
+  expectedCorrect: boolean;
+  expectedIsAttempt: boolean;
+};
+
+const GAP_FIXTURES: GapFixture[] = [
+  {
+    name: "correct answer to the gap's whole-topic check-in",
+    topicName: "Substituting into Expressions",
+    tutorAsked: "If g(x) = 4x + 3, what is g(2)?",
+    studentMessage: "11",
+    expectedCorrect: true,
+    expectedIsAttempt: true,
+  },
+  {
+    name: "correct answer to a re-teach sub-step",
+    topicName: "Substituting into Expressions",
+    tutorAsked: "Let's take it one piece at a time. What is 4 times 2?",
+    studentMessage: "8",
+    expectedCorrect: true,
+    expectedIsAttempt: true,
+  },
+  {
+    name: "wrong value",
+    topicName: "Substituting into Expressions",
+    tutorAsked: "If g(x) = 4x + 3, what is g(2)?",
+    studentMessage: "14",
+    expectedCorrect: false,
+    expectedIsAttempt: true,
+  },
+  {
+    name: "I don't get it is not an attempt",
+    topicName: "Substituting into Expressions",
+    tutorAsked: "If g(x) = 4x + 3, what is g(2)?",
+    studentMessage: "I don't get it",
+    expectedCorrect: false,
+    expectedIsAttempt: false,
+  },
+  // The next two are the fixtures that discriminated the final wording, and
+  // they pull in opposite directions: `correct` has to accept an explanation
+  // that stops short of expectedAnswer's arithmetic, without thereby accepting
+  // a half-finished computation. Keep both — losing either lets a regression
+  // through in one direction while the other still looks green.
+  {
+    name: "wrong conceptual explanation",
+    topicName: "Substituting into Expressions",
+    tutorAsked: "In your own words, what does it mean to substitute x = 2 into 3x + 2?",
+    studentMessage: "It means the whole expression turns into 2.",
+    expectedCorrect: false,
+    expectedIsAttempt: true,
+  },
+  {
+    name: "half-finished computation is not a correct value",
+    topicName: "Substituting into Expressions",
+    tutorAsked: "If g(x) = 4x + 3, what is g(2)?",
+    studentMessage: "4 times 2",
+    expectedCorrect: false,
+    expectedIsAttempt: true,
+  },
+  {
+    // Gap-check answers are often conceptual prose with no value to equate,
+    // while the prompt frames `correct` around mathematical equivalence and
+    // illustrates it with numbers. This fixture is here to find out whether
+    // that framing mis-grades a correct explanation.
+    name: "correct conceptual explanation, no numeric value",
+    topicName: "Substituting into Expressions",
+    tutorAsked: "In your own words, what does it mean to substitute x = 2 into 3x + 2?",
+    studentMessage:
+      "You replace every x in the expression with 2 before you simplify, so it becomes 3(2) + 2.",
+    expectedCorrect: true,
+    expectedIsAttempt: true,
+  },
+];
+
 describe.skipIf(!ENABLED)("judgeTurn — live model eval", () => {
   loadApiKey();
   const anthropic = new Anthropic();
@@ -142,6 +246,48 @@ describe.skipIf(!ENABLED)("judgeTurn — live model eval", () => {
 
         expect(results.every((r) => r.correct === fixture.expectedCorrect)).toBe(true);
         expect(results.every((r) => r.isAttempt === fixture.expectedIsAttempt)).toBe(true);
+      },
+    );
+  }
+
+  for (const fixture of GAP_FIXTURES) {
+    it(
+      `gap_check: ${fixture.name} → correct: ${fixture.expectedCorrect}, isAttempt: ${fixture.expectedIsAttempt}`,
+      { timeout: 120_000 },
+      async () => {
+        const results = [];
+        for (let i = 0; i < RUNS; i++) {
+          results.push(
+            await judgeTurn({
+              anthropic,
+              phase: "gap_check",
+              history: [
+                { role: "user", content: "Ready when you are." },
+                { role: "assistant", content: fixture.tutorAsked },
+              ],
+              studentMessage: fixture.studentMessage,
+              currentGap: {
+                topicId: "t1",
+                name: fixture.topicName,
+                resolved: false,
+              },
+            }),
+          );
+        }
+
+        const correctCount = results.filter((r) => r.correct).length;
+        const attemptCount = results.filter((r) => r.isAttempt).length;
+        console.log(
+          `[gap_check: ${fixture.name}] correct: ${correctCount}/${RUNS} true` +
+            ` (expected ${fixture.expectedCorrect})` +
+            ` | isAttempt: ${attemptCount}/${RUNS} true` +
+            ` (expected ${fixture.expectedIsAttempt})`,
+        );
+
+        expect(results.every((r) => r.correct === fixture.expectedCorrect)).toBe(true);
+        expect(results.every((r) => r.isAttempt === fixture.expectedIsAttempt)).toBe(true);
+        // gap_check never produces the solve-only raw verdict.
+        expect(results.every((r) => r.valueMatchesFinalAnswer === undefined)).toBe(true);
       },
     );
   }
