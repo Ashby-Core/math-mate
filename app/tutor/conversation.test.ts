@@ -11,7 +11,12 @@ import {
   insertWeakness,
 } from "@/app/queries/weaknesses";
 import { handleTurn, openSession } from "./conversation";
-import { advance, initTutoringState } from "./stateMachine";
+import {
+  advance,
+  initTutoringState,
+  isProblemUnlocked,
+  type TutoringState,
+} from "./stateMachine";
 import type { JudgeResult } from "./judge";
 
 // updateMasteryCounts, classifyMisconception, matchWeakness, and the
@@ -166,7 +171,11 @@ describe("handleTurn — gap_check", () => {
       studentMessage: "1/4",
     });
 
-    expect(result.state).toBe(state); // no-op (phase unchanged)
+    // The phase and the gap are untouched, but the wrong answer opens the
+    // re-teach, so this is no longer a reference-identical no-op.
+    expect(result.state.phase).toBe("gap_check");
+    expect(result.state.gapStage).toBe("reteach");
+    expect(result.state.gaps[0].resolved).toBe(false);
     expect(result.misconceptionFired).toBe(true);
     expect(mockClassify).toHaveBeenCalledTimes(1);
     // Regression guard: a gap-check attempt must be classified against the
@@ -231,30 +240,104 @@ describe("handleTurn — gap_check", () => {
     expect(mockUpdate).not.toHaveBeenCalled();
   });
 
-  it("records multiple attempts on the same gap across tries before it resolves", async () => {
-    const { deps: wrongDeps } = makeDeps({ isAttempt: true, correct: false });
-    const afterWrong = await handleTurn(wrongDeps, {
-      profile: GAP_PROFILE,
-      problem: PROBLEM,
-      state: gapCheckState(),
-      history: [],
-      studentMessage: "1/4",
-    });
-    expect(afterWrong.state.phase).toBe("gap_check"); // still open
+  it("requires a fresh whole-gap check-in before the gap resolves (issue #50)", async () => {
+    // The reported bug: a wrong answer sends the tutor into a re-teach, and a
+    // correct answer to one of its intermediate sub-questions used to resolve
+    // the gap outright — unlocking the problem while the tutor's own reply was
+    // still mid-scaffold. Now that correct sub-answer only earns a re-check.
+    const turn = async (state: TutoringState, judge: JudgeResult, message: string) => {
+      const { deps } = makeDeps(judge);
+      return handleTurn(deps, {
+        profile: GAP_PROFILE,
+        problem: PROBLEM,
+        state,
+        history: [],
+        studentMessage: message,
+      });
+    };
 
-    const { deps: correctDeps } = makeDeps({ isAttempt: true, correct: true });
-    const afterCorrect = await handleTurn(correctDeps, {
-      profile: GAP_PROFILE,
-      problem: PROBLEM,
-      state: afterWrong.state,
-      history: [],
-      studentMessage: "3/8",
-    });
-    expect(afterCorrect.state.phase).toBe("solve"); // now resolved
+    // 1. Wrong answer to the gap's check-in question → re-teach opens.
+    const afterWrong = await turn(gapCheckState(), { isAttempt: true, correct: false }, "1/4");
+    expect(afterWrong.state.phase).toBe("gap_check");
+    expect(afterWrong.state.gapStage).toBe("reteach");
 
+    // 2. Correct answer to a re-teach SUB-question → no resolution, no unlock.
+    const afterSubStep = await turn(afterWrong.state, { isAttempt: true, correct: true }, "4/8");
+    expect(afterSubStep.state.phase).toBe("gap_check"); // was "solve" before the fix
+    expect(afterSubStep.state.gapStage).toBe("recheck");
+    expect(afterSubStep.state.gaps[0].resolved).toBe(false);
+    expect(isProblemUnlocked(afterSubStep.state)).toBe(false);
+
+    // 3. Correct answer to the re-check question → now the gap resolves.
+    const afterRecheck = await turn(afterSubStep.state, { isAttempt: true, correct: true }, "3/8");
+    expect(afterRecheck.state.phase).toBe("solve");
+    expect(afterRecheck.state.gaps[0].resolved).toBe(true);
+
+    // Mastery is recorded for the two check-in turns only. The sub-step in the
+    // middle is a narrower question than the topic, so scoring it at topic
+    // level would be noise — and recording it as WRONG would be worse still,
+    // since the student's answer was in fact correct.
+    expect(afterSubStep.masteryUpdated).toBe(false);
     expect(mockUpdate).toHaveBeenCalledTimes(2);
     expect(mockUpdate).toHaveBeenNthCalledWith(1, {}, "student-1", FRACTIONS, false);
     expect(mockUpdate).toHaveBeenNthCalledWith(2, {}, "student-1", FRACTIONS, true);
+  });
+
+  it("does not fire the misconception pipeline on a correct re-teach sub-answer", async () => {
+    const { deps } = makeDeps({ isAttempt: true, correct: true });
+    const result = await handleTurn(deps, {
+      profile: GAP_PROFILE,
+      problem: PROBLEM,
+      state: { ...gapCheckState(), gapStage: "reteach" },
+      history: [{ role: "assistant", content: "What is 2 x 2?" }],
+      studentMessage: "4",
+    });
+
+    expect(result.state.gapStage).toBe("recheck");
+    expect(result.misconceptionFired).toBe(false);
+    expect(mockClassify).not.toHaveBeenCalled();
+  });
+
+  it("leaves the gap stage untouched when the message is not an attempt", async () => {
+    // No event fires, so the stage holds and the tutor gets the same
+    // instruction again on the next reply.
+    const { deps, stream } = makeDeps({ isAttempt: false, correct: false });
+    const state = { ...gapCheckState(), gapStage: "reteach" as const };
+    const result = await handleTurn(deps, {
+      profile: GAP_PROFILE,
+      problem: PROBLEM,
+      state,
+      history: [],
+      studentMessage: "wait, what does numerator mean?",
+    });
+
+    expect(result.event).toBeNull();
+    expect(result.state).toBe(state);
+    const [streamArgs] = stream.mock.calls[0] as unknown as [{ system: unknown }];
+    expect(JSON.stringify(streamArgs.system)).toContain("RE-TEACHING");
+  });
+});
+
+describe("handleTurn — gap_check turn instruction", () => {
+  // The gate in `advance` is what makes the fix correct; these pin that the
+  // tutor's reply is framed for the stage the gate put it in, so the prose
+  // can't keep scaffolding after a re-check is due (or vice versa).
+  it.each([
+    ["probe", "Probe this gap now"],
+    ["reteach", "RE-TEACHING"],
+    ["recheck", "RE-CHECKING"],
+  ] as const)("frames the %s stage for the tutor", async (gapStage, phrase) => {
+    const { deps, stream } = makeDeps({ isAttempt: false, correct: false });
+    await handleTurn(deps, {
+      profile: GAP_PROFILE,
+      problem: PROBLEM,
+      state: { ...gapCheckState(), gapStage },
+      history: [],
+      studentMessage: "hmm",
+    });
+
+    const [streamArgs] = stream.mock.calls[0] as unknown as [{ system: unknown }];
+    expect(JSON.stringify(streamArgs.system)).toContain(phrase);
   });
 });
 
@@ -456,6 +539,7 @@ describe("handleTurn — solve & completion", () => {
       phase: "review" as const,
       status: "completed" as const,
       gaps: [{ topicId: DIVISION, name: "x", resolved: true }],
+      gapStage: "probe" as const,
       solveAttemptRecorded: true,
     };
     const result = await handleTurn(deps, {

@@ -78,11 +78,14 @@ const sessionRow = {
   solveAttemptRecorded: false,
 };
 
-// State handleTurn hands back (post-transition); active + still locked by default.
+// State handleTurn hands back (post-transition); active + still locked by
+// default. Mid re-teach, so the frame assertions below also cover the gap
+// stage staying server-side.
 const activeState = {
   phase: "gap_check",
   status: "active",
   gaps: [{ topicId: FRACTIONS, name: "Adding Fractions", resolved: false }],
+  gapStage: "reteach",
   solveAttemptRecorded: false,
 };
 
@@ -238,6 +241,11 @@ describe("POST /api/sessions/[id]/message — streaming turn", () => {
 
     // The answer never leaks across any frame.
     expect(JSON.stringify(frames)).not.toContain("7/8");
+
+    // Nor does the gap stage: it is a server-side gate, and TutorShell's meta
+    // handler destructures a fixed field set that would drop it anyway.
+    expect(JSON.stringify(frames)).not.toContain("gapStage");
+    expect(JSON.stringify(frames)).not.toContain("reteach");
 
     // Durable state persisted; transcript appended with this turn's pair.
     expect(m.updateSessionState).toHaveBeenCalledWith({}, "sess-x", activeState);

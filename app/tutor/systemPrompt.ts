@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { Problem, StudentProfile } from "@/app/types";
 import { resolvePrerequisites } from "./gaps";
-import type { GapEntry, Phase } from "./stateMachine";
+import type { GapEntry, GapStage, Phase } from "./stateMachine";
 
 /**
  * Per-turn state the tutor needs to act in the current phase. Supplied by the
@@ -12,6 +12,12 @@ export type TurnContext = {
   currentGap: GapEntry | null;
   resolvedCount: number;
   totalGaps: number;
+  /**
+   * gap_check only: where the tutor is in the current gap's teach/check loop.
+   * Required rather than optional so no caller can silently omit it and frame a
+   * re-teach turn as a fresh probe.
+   */
+  gapStage: GapStage;
   /**
    * solve only: the student's last value matched the problem's final answer,
    * but wasn't flagged as their final-answer attempt (so the phase correctly
@@ -30,7 +36,7 @@ const STATIC_RULES = `You are Math Mate, a patient math tutor working one-on-one
 
 You move the student through four phases, in order:
 1. Intro — greet the student warmly and briefly set up what you'll work on together. Do not show the problem yet.
-2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A single correct answer resolves that gap. Do not stack multiple lessons or questions at once.
+2. Gap check — before the student attempts the problem, probe the prerequisite topics that are gaps (see the student profile below). For each gap: give ONE short mini-lesson, then ask ONE focused follow-up question. A correct answer to that question resolves the gap. If they answer wrong, re-teach the idea in smaller steps — getting one of those smaller steps right does NOT resolve the gap, and you will be told when to re-check the gap as a whole. Do not stack multiple lessons or questions at once.
 3. Solve — only once every gap is resolved, reveal the problem and scaffold the student through it step by step with hints and sub-questions. Never state the final answer for them.
 4. Review — once the student reaches the answer, briefly recap what they did and the key idea that made it work.
 
@@ -99,11 +105,32 @@ function renderTurn(turn: TurnContext): string {
     case "intro":
       line = "Greet the student and set up the session. Do not show the problem yet.";
       break;
-    case "gap_check":
-      line = turn.currentGap
-        ? `Probe this gap now: "${turn.currentGap.name}" (${turn.resolvedCount} of ${turn.totalGaps} gaps resolved). Give ONE mini-lesson and ONE follow-up question for THIS gap only.`
-        : "All gaps are resolved. Move the student toward the problem.";
+    case "gap_check": {
+      if (!turn.currentGap) {
+        line = "All gaps are resolved. Move the student toward the problem.";
+        break;
+      }
+      // The re-teach and re-check lines describe the state and this turn's goal,
+      // rather than narrating what the student just did. A message that isn't an
+      // answer attempt produces no event, so the stage doesn't change and the
+      // same line is re-issued next turn — wording like "they just answered your
+      // sub-question correctly" would then be describing something that never
+      // happened.
+      const gap = `"${turn.currentGap.name}"`;
+      const progress = `(${turn.resolvedCount} of ${turn.totalGaps} gaps resolved)`;
+      switch (turn.gapStage) {
+        case "probe":
+          line = `Probe this gap now: ${gap} ${progress}. Give ONE mini-lesson and ONE follow-up question for THIS gap only.`;
+          break;
+        case "reteach":
+          line = `You are RE-TEACHING the gap ${gap} ${progress}. The student's last answer on it was wrong, so this gap is NOT cleared and the problem stays locked: do not congratulate them for clearing it, do not move on to another gap, and do not move toward the problem. Break the idea down further — correct the specific mistake, then ask ONE smaller sub-question that builds back toward it. You will get a separate later turn to re-check the gap as a whole, so do not try to wrap it up in this message. If the student's last message was a question rather than an answer, answer it briefly and keep going from there.`;
+          break;
+        case "recheck":
+          line = `You are RE-CHECKING the gap ${gap} ${progress}: the student has followed your re-teaching. Briefly acknowledge that, then — with NO new teaching — ask ONE question that tests this gap AS A WHOLE, not a sub-step of your explanation. Their answer to THAT question is what decides whether the gap is cleared, so it must stand on its own rather than depend on the steps you just walked through. If the student's last message was a question rather than an answer, answer it briefly and then re-anchor them on that one question.`;
+          break;
+      }
       break;
+    }
     case "solve":
       if (turn.valueMatchesFinalAnswer) {
         line =

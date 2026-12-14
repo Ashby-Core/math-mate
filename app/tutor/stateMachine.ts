@@ -23,15 +23,38 @@ export type SessionStatus = "active" | "completed";
 /** One prerequisite gap the student must clear before the problem unlocks. */
 export type GapEntry = { topicId: string; name: string; resolved: boolean };
 
+/**
+ * Where the tutor is within the current gap's mini-lesson loop. A correct answer
+ * only resolves the gap at a stage where the tutor was asking about the gap AS A
+ * WHOLE:
+ * - `probe`:   the gap's first check-in question (one mini-lesson, one question).
+ * - `reteach`: the student got that wrong, so the tutor is breaking the idea down
+ *              with intermediate sub-questions. Getting a SUB-question right is
+ *              not evidence the gap is cleared.
+ * - `recheck`: the student followed the re-teach, so the tutor asks one fresh
+ *              whole-gap question. That answer is what resolves the gap.
+ *
+ * `probe` and `recheck` deliberately share their transition behavior; they differ
+ * only in the per-turn instruction `renderTurn` builds from them (a cold ask with
+ * teaching vs. a confirmatory ask with none).
+ */
+export type GapStage = "probe" | "reteach" | "recheck";
+
 /** The complete state of a tutoring session at a point in time. */
 export type TutoringState = {
   phase: Phase;
   status: SessionStatus;
   gaps: GapEntry[]; // in probe order (problem.tops order, deduped)
   /**
+   * The stage of the gap currently being probed. Session-level rather than
+   * per-gap because it resets to `probe` whenever a gap resolves — that reset is
+   * what makes one field behave as one-per-gap; do not remove it.
+   */
+  gapStage: GapStage;
+  /**
    * Whether this session has already recorded its one live first-solve-attempt
-   * mastery write (see TS-5). Gap-check attempts write on every turn regardless;
-   * this flag only guards the once-per-session `problem.tops` write.
+   * mastery write (see TS-5). Gap-check attempts write on every check-in turn
+   * regardless; this flag only guards the once-per-session `problem.tops` write.
    */
   solveAttemptRecorded: boolean;
 };
@@ -76,6 +99,7 @@ export function initTutoringState(
     phase: "intro",
     status: "active",
     gaps: computeGaps(profile, problem),
+    gapStage: "probe",
     solveAttemptRecorded: false,
   };
 }
@@ -94,6 +118,76 @@ export function isProblemUnlocked(state: TutoringState): boolean {
 /** Whether the session has finished. */
 export function isComplete(state: TutoringState): boolean {
   return state.status === "completed";
+}
+
+/**
+ * Marks the current gap resolved and starts the next one, or unlocks the problem
+ * when it was the last.
+ *
+ * `resolvedOne` keeps the map to a single flip: `currentGap` picks the FIRST
+ * unresolved gap, but the match below would otherwise flip every entry sharing
+ * that topic id, resolving two gaps for one answer. `computeGaps` dedupes ids so
+ * this shouldn't arise, but `gaps` is also rehydrated from the schemaless
+ * `gap_state` jsonb, which carries no such guarantee.
+ */
+function resolveCurrentGap(
+  state: TutoringState,
+  topicId: string,
+): TutoringState {
+  let resolvedOne = false;
+  const gaps = state.gaps.map((g) => {
+    if (!resolvedOne && g.topicId === topicId && !g.resolved) {
+      resolvedOne = true;
+      return { ...g, resolved: true };
+    }
+    return g;
+  });
+  const moreRemain = gaps.some((g) => !g.resolved);
+  return {
+    ...state,
+    gaps,
+    phase: moreRemain ? "gap_check" : "solve",
+    gapStage: "probe", // the next gap starts cold; leave nothing stale behind
+  };
+}
+
+/**
+ * The gap_check transition. A gap resolves only on a correct answer to a
+ * whole-gap question — the `probe` or `recheck` stages — never to one of the
+ * tutor's intermediate re-teach sub-questions.
+ */
+function advanceGapCheck(
+  state: TutoringState,
+  correct: boolean,
+): TutoringState {
+  // Bail before any stage logic: with no gap to work on there is nothing to
+  // re-teach or re-check. (Only reachable from a persisted row — resolving the
+  // last gap moves the phase to solve.)
+  const current = currentGap(state);
+  if (!current) return state;
+
+  // A wrong answer at any stage puts the tutor into (or keeps it in) re-teaching
+  // and never resolves the gap.
+  if (!correct) {
+    return state.gapStage === "reteach"
+      ? state // already re-teaching: a true no-op, same reference
+      : { ...state, gapStage: "reteach" };
+  }
+
+  // Correct, but mid-re-teach: what the student got right was a sub-question the
+  // tutor invented to break the idea down, not a check on the gap as a whole, so
+  // it is not evidence the gap is cleared. Resolving here would end the phase
+  // while the tutor's own reply was still mid-scaffold. Move to `recheck`
+  // instead, where the next turn asks one fresh whole-gap question whose answer
+  // does resolve.
+  //
+  // The gate lives here rather than in `judgeTurn` — where the mirror-image
+  // solve-side gate lives — because the judge's raw verdict is still needed
+  // downstream, both to pick this transition and for the per-turn mastery write.
+  // Worst case this costs one extra turn; it can never clear a gap early.
+  if (state.gapStage === "reteach") return { ...state, gapStage: "recheck" };
+
+  return resolveCurrentGap(state, current.topicId);
 }
 
 /**
@@ -116,23 +210,9 @@ export function advance(
         phase: state.gaps.length > 0 ? "gap_check" : "solve",
       };
 
-    case "gap_check": {
+    case "gap_check":
       if (event.type !== "GAP_ATTEMPT") return state;
-      if (!event.correct) return state; // tutor nudges; gap stays open
-      const current = currentGap(state);
-      if (!current) return state;
-
-      let resolvedOne = false;
-      const gaps = state.gaps.map((g) => {
-        if (!resolvedOne && g.topicId === current.topicId && !g.resolved) {
-          resolvedOne = true;
-          return { ...g, resolved: true };
-        }
-        return g;
-      });
-      const moreRemain = gaps.some((g) => !g.resolved);
-      return { ...state, gaps, phase: moreRemain ? "gap_check" : "solve" };
-    }
+      return advanceGapCheck(state, event.correct);
 
     case "solve":
       if (event.type !== "SOLVE_ATTEMPT") return state;
@@ -156,13 +236,19 @@ export function canApply(state: TutoringState, event: TutoringEvent): boolean {
 // --- Persistence mapping (pure object shaping; no DB code) -----------------
 // Splits the state across the row's dedicated columns so each fact is stored
 // once: `phase`, `status`, and `solveAttemptRecorded` are first-class session
-// lifecycle columns; only `gaps` (probe progress) goes in the schemaless
-// `gap_state` jsonb, which stays forward-extensible for that kind of detail.
+// lifecycle columns; the probe-progress detail — `gaps` and the current gap's
+// `stage` — goes in the schemaless `gap_state` jsonb, which stays
+// forward-extensible for exactly that kind of detail (the stage needed no
+// migration to add).
 
 export type PersistedTutoringState = {
   phase: Phase;
   status: SessionStatus;
-  gapState: { gaps: GapEntry[] };
+  /**
+   * `stage` is optional because rows written before the gap stage existed carry
+   * only `gaps`; `fromPersisted` normalizes that away.
+   */
+  gapState: { gaps: GapEntry[]; stage?: GapStage };
   solveAttemptRecorded: boolean;
 };
 
@@ -170,21 +256,26 @@ export function toPersisted(state: TutoringState): PersistedTutoringState {
   return {
     phase: state.phase,
     status: state.status,
-    gapState: { gaps: state.gaps },
+    gapState: { gaps: state.gaps, stage: state.gapStage },
     solveAttemptRecorded: state.solveAttemptRecorded,
   };
 }
 
 /**
- * Rehydrates state from a persisted row, normalizing a missing/empty jsonb
- * and a missing/legacy `solveAttemptRecorded` (pre-TS-5 rows) to their
- * empty/false defaults.
+ * Rehydrates state from a persisted row, normalizing a missing/empty jsonb, a
+ * missing `gap_state.stage` (rows predating the gap stage), and a missing/legacy
+ * `solveAttemptRecorded` (pre-TS-5 rows) to their empty/default values.
+ *
+ * A row that was mid-re-teach when the stage shipped resumes at `probe`, i.e.
+ * the old behavior for that one gap. That can only under-gate, never break a
+ * session, and there is no correct value to backfill it with.
  */
 export function fromPersisted(p: PersistedTutoringState): TutoringState {
   return {
     phase: p.phase,
     status: p.status,
     gaps: p.gapState?.gaps ?? [],
+    gapStage: p.gapState?.stage ?? "probe",
     solveAttemptRecorded: p.solveAttemptRecorded ?? false,
   };
 }

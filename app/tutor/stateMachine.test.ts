@@ -136,6 +136,122 @@ describe("advance — happy path", () => {
   });
 });
 
+describe("advance — gap stage gate", () => {
+  // A gap resolves only on a correct answer to a question about the gap as a
+  // whole (the probe and recheck stages). A correct answer to one of the
+  // tutor's intermediate re-teach sub-questions must not resolve it — issue #50.
+  function gapCheckState(tops: UUID[] = [FRACTIONS]): TutoringState {
+    const profile: StudentProfile = {
+      ...fullProfile(),
+      topicMasteryScores: {
+        [FRACTIONS]: { name: "Adding Fractions", mastery: 0.3 },
+        [DIVISION]: { name: "Long Division", mastery: 0.5 },
+      },
+    };
+    return advance(initTutoringState(profile, makeProblem(tops)), {
+      type: "ADVANCE",
+    });
+  }
+
+  function atStage(stage: TutoringState["gapStage"]): TutoringState {
+    return { ...gapCheckState(), gapStage: stage };
+  }
+
+  it("starts a session in the probe stage and stays there entering gap_check", () => {
+    const profile: StudentProfile = {
+      ...fullProfile(),
+      topicMasteryScores: { [FRACTIONS]: { name: "Adding Fractions", mastery: 0.3 } },
+    };
+    const fresh = initTutoringState(profile, makeProblem([FRACTIONS]));
+    expect(fresh.gapStage).toBe("probe");
+    expect(advance(fresh, { type: "ADVANCE" }).gapStage).toBe("probe");
+  });
+
+  it("resolves the gap on a correct answer at the probe stage", () => {
+    const next = advance(atStage("probe"), { type: "GAP_ATTEMPT", correct: true });
+    expect(next.gaps[0].resolved).toBe(true);
+    expect(next.phase).toBe("solve");
+  });
+
+  it("opens the re-teach on a wrong answer at the probe stage", () => {
+    const next = advance(atStage("probe"), { type: "GAP_ATTEMPT", correct: false });
+    expect(next.gapStage).toBe("reteach");
+    expect(next.gaps[0].resolved).toBe(false);
+  });
+
+  it("does NOT resolve the gap when a re-teach sub-question is answered correctly (issue #50)", () => {
+    const next = advance(atStage("reteach"), { type: "GAP_ATTEMPT", correct: true });
+    expect(next.gapStage).toBe("recheck");
+    expect(next.phase).toBe("gap_check"); // still gap_check, NOT solve
+    expect(next.gaps[0].resolved).toBe(false);
+    expect(isProblemUnlocked(next)).toBe(false); // the problem stays locked
+  });
+
+  it("stays in the re-teach on a wrong answer there", () => {
+    const reteach = atStage("reteach");
+    expect(advance(reteach, { type: "GAP_ATTEMPT", correct: false })).toBe(reteach);
+  });
+
+  it("resolves the gap on a correct answer at the recheck stage", () => {
+    const next = advance(atStage("recheck"), { type: "GAP_ATTEMPT", correct: true });
+    expect(next.gaps[0].resolved).toBe(true);
+    expect(next.phase).toBe("solve");
+  });
+
+  it("reopens the re-teach on a wrong answer at the recheck stage", () => {
+    const next = advance(atStage("recheck"), { type: "GAP_ATTEMPT", correct: false });
+    expect(next.gapStage).toBe("reteach");
+    expect(next.gaps[0].resolved).toBe(false);
+  });
+
+  // probe and recheck differ only in the per-turn instruction built from them;
+  // this pins that their transitions stay identical, so a later refactor can't
+  // let them drift apart unnoticed.
+  it.each(["probe", "recheck"] as const)(
+    "treats %s as a whole-gap question stage",
+    (stage) => {
+      const correct = advance(atStage(stage), { type: "GAP_ATTEMPT", correct: true });
+      expect(correct.gaps[0].resolved).toBe(true);
+      expect(correct.phase).toBe("solve");
+      expect(correct.gapStage).toBe("probe");
+
+      const wrong = advance(atStage(stage), { type: "GAP_ATTEMPT", correct: false });
+      expect(wrong.gapStage).toBe("reteach");
+      expect(wrong.gaps[0].resolved).toBe(false);
+    },
+  );
+
+  it("resets the stage to probe when the next gap opens", () => {
+    // The stage is session-level, so a re-taught gap must not hand its stage to
+    // the next one — the next gap starts cold.
+    const twoGaps = { ...gapCheckState([FRACTIONS, DIVISION]), gapStage: "recheck" as const };
+    const next = advance(twoGaps, { type: "GAP_ATTEMPT", correct: true });
+    expect(next.phase).toBe("gap_check"); // the second gap is still open
+    expect(currentGap(next)?.topicId).toBe(DIVISION);
+    expect(next.gapStage).toBe("probe");
+  });
+
+  it("does not touch the stage when there is no gap left to work on", () => {
+    // Only reachable from a persisted row: gap_check with everything resolved.
+    const stale: TutoringState = {
+      phase: "gap_check",
+      status: "active",
+      gaps: [{ topicId: FRACTIONS, name: "Adding Fractions", resolved: true }],
+      gapStage: "probe",
+      solveAttemptRecorded: false,
+    };
+    expect(advance(stale, { type: "GAP_ATTEMPT", correct: false })).toBe(stale);
+    expect(advance(stale, { type: "GAP_ATTEMPT", correct: true })).toBe(stale);
+  });
+
+  it("does not mutate its input across the stage transitions", () => {
+    const reteach = atStage("reteach");
+    const snapshot = JSON.parse(JSON.stringify(reteach));
+    advance(reteach, { type: "GAP_ATTEMPT", correct: true });
+    expect(reteach).toEqual(snapshot);
+  });
+});
+
 describe("advance — no-op behavior", () => {
   function gapCheckState(): TutoringState {
     const profile: StudentProfile = {
@@ -147,11 +263,19 @@ describe("advance — no-op behavior", () => {
     });
   }
 
-  it("treats an incorrect gap answer as a no-op (gap stays open)", () => {
+  it("moves a wrong first gap answer into the reteach stage without resolving it", () => {
     const state = gapCheckState();
     const next = advance(state, { type: "GAP_ATTEMPT", correct: false });
-    expect(next).toBe(state); // same reference — unchanged
+    expect(next).not.toBe(state); // the stage changed, so this is not a no-op
+    expect(next.phase).toBe("gap_check");
+    expect(next.gapStage).toBe("reteach");
     expect(currentGap(next)?.resolved).toBe(false);
+  });
+
+  it("treats a second wrong answer while already re-teaching as a no-op", () => {
+    const reteach = advance(gapCheckState(), { type: "GAP_ATTEMPT", correct: false });
+    const next = advance(reteach, { type: "GAP_ATTEMPT", correct: false });
+    expect(next).toBe(reteach); // same reference — nothing left to change
   });
 
   it("treats an incorrect solve answer as a no-op (stays in solve)", () => {
@@ -171,6 +295,11 @@ describe("advance — no-op behavior", () => {
     expect(advance(state, { type: "ADVANCE" })).toBe(state);
     expect(canApply(state, { type: "SOLVE_ATTEMPT", correct: true })).toBe(false);
     expect(canApply(state, { type: "GAP_ATTEMPT", correct: true })).toBe(true);
+    // A wrong answer now opens the re-teach, so it applies at probe but not
+    // once the re-teach is already open.
+    expect(canApply(state, { type: "GAP_ATTEMPT", correct: false })).toBe(true);
+    const reteach = advance(state, { type: "GAP_ATTEMPT", correct: false });
+    expect(canApply(reteach, { type: "GAP_ATTEMPT", correct: false })).toBe(false);
   });
 
   it("ignores all events once completed", () => {
@@ -178,6 +307,7 @@ describe("advance — no-op behavior", () => {
       phase: "review",
       status: "completed",
       gaps: [],
+      gapStage: "probe",
       solveAttemptRecorded: true,
     };
     expect(advance(completed, { type: "ADVANCE" })).toBe(completed);
@@ -204,14 +334,37 @@ describe("advance — purity", () => {
 });
 
 describe("persistence mapping", () => {
-  it("round-trips through toPersisted / fromPersisted", () => {
+  it("round-trips through toPersisted / fromPersisted, gap stage included", () => {
     const state: TutoringState = {
       phase: "gap_check",
       status: "active",
+      gapStage: "recheck",
       gaps: [{ topicId: FRACTIONS, name: "Adding Fractions", resolved: false }],
       solveAttemptRecorded: true,
     };
     expect(fromPersisted(toPersisted(state))).toEqual(state);
+  });
+
+  it("nests the gap stage inside gap_state rather than adding a column", () => {
+    const state: TutoringState = {
+      phase: "gap_check",
+      status: "active",
+      gapStage: "reteach",
+      gaps: [],
+      solveAttemptRecorded: false,
+    };
+    expect(toPersisted(state).gapState).toEqual({ gaps: [], stage: "reteach" });
+  });
+
+  it("normalizes a row predating the gap stage to probe", () => {
+    const rehydrated = fromPersisted({
+      phase: "gap_check",
+      status: "active",
+      // a pre-stage jsonb: gaps only, no stage key
+      gapState: { gaps: [{ topicId: FRACTIONS, name: "Adding Fractions", resolved: false }] },
+      solveAttemptRecorded: false,
+    });
+    expect(rehydrated.gapStage).toBe("probe");
   });
 
   it("normalizes a persisted row with missing gap_state", () => {
@@ -223,6 +376,7 @@ describe("persistence mapping", () => {
       solveAttemptRecorded: false,
     });
     expect(rehydrated.gaps).toEqual([]);
+    expect(rehydrated.gapStage).toBe("probe");
   });
 
   it("normalizes a persisted row with a missing solveAttemptRecorded (pre-TS-5 row)", () => {

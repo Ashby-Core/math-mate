@@ -130,6 +130,7 @@ describe("buildSystemPrompt — turn context (TS-3)", () => {
       currentGap: { topicId: FRACTIONS, name: "Adding Fractions", resolved: false },
       resolvedCount: 0,
       totalGaps: 2,
+      gapStage: "probe",
     });
 
     expect(blocks).toHaveLength(3);
@@ -139,12 +140,61 @@ describe("buildSystemPrompt — turn context (TS-3)", () => {
     expect(blocks[2].text).toContain("0 of 2 gaps resolved");
   });
 
+  it("frames a re-teach turn as teaching, not as a fresh probe", () => {
+    const blocks = buildSystemPrompt(profile, makeProblem([FRACTIONS]), {
+      phase: "gap_check",
+      currentGap: { topicId: FRACTIONS, name: "Adding Fractions", resolved: false },
+      resolvedCount: 0,
+      totalGaps: 1,
+      gapStage: "reteach",
+    });
+
+    expect(blocks[2].text).toContain("RE-TEACHING");
+    expect(blocks[2].text).toContain('"Adding Fractions"');
+    // The gap is not cleared, so the tutor must not act as though it is.
+    expect(blocks[2].text).toContain("NOT cleared");
+    // A re-teach turn must not ask for another opening mini-lesson.
+    expect(blocks[2].text).not.toContain("Give ONE mini-lesson");
+  });
+
+  it("frames a re-check turn as a whole-gap question with no new teaching", () => {
+    const blocks = buildSystemPrompt(profile, makeProblem([FRACTIONS]), {
+      phase: "gap_check",
+      currentGap: { topicId: FRACTIONS, name: "Adding Fractions", resolved: false },
+      resolvedCount: 0,
+      totalGaps: 1,
+      gapStage: "recheck",
+    });
+
+    expect(blocks[2].text).toContain("RE-CHECKING");
+    expect(blocks[2].text).toContain("AS A WHOLE");
+    expect(blocks[2].text).toContain("not a sub-step");
+    expect(blocks[2].text).toContain("NO new teaching");
+    expect(blocks[2].text).not.toContain("mini-lesson");
+  });
+
+  it("uses the all-resolved gap_check line regardless of stage", () => {
+    // Only reachable from a persisted row; the stage is meaningless with no
+    // gap left to work on, so it must not leak a re-teach instruction.
+    const blocks = buildSystemPrompt(profile, makeProblem([FRACTIONS]), {
+      phase: "gap_check",
+      currentGap: null,
+      resolvedCount: 1,
+      totalGaps: 1,
+      gapStage: "recheck",
+    });
+
+    expect(blocks[2].text).toContain("All gaps are resolved.");
+    expect(blocks[2].text).not.toContain("RE-CHECKING");
+  });
+
   it("frames the review turn as a session-ending recap", () => {
     const blocks = buildSystemPrompt(profile, makeProblem([FRACTIONS]), {
       phase: "review",
       currentGap: null,
       resolvedCount: 1,
       totalGaps: 1,
+      gapStage: "probe",
     });
 
     expect(blocks[2].text).toContain("recap");
@@ -157,6 +207,7 @@ describe("buildSystemPrompt — turn context (TS-3)", () => {
       currentGap: null,
       resolvedCount: 0,
       totalGaps: 0,
+      gapStage: "probe",
     });
 
     expect(blocks[2].text).toContain("no prerequisite gaps to check");
@@ -169,6 +220,7 @@ describe("buildSystemPrompt — turn context (TS-3)", () => {
       currentGap: null,
       resolvedCount: 1,
       totalGaps: 1,
+      gapStage: "probe",
     });
 
     expect(blocks[2].text).toContain("All gaps are resolved");
@@ -181,6 +233,7 @@ describe("buildSystemPrompt — turn context (TS-3)", () => {
       currentGap: null,
       resolvedCount: 1,
       totalGaps: 1,
+      gapStage: "probe",
       valueMatchesFinalAnswer: true,
     });
 
@@ -202,6 +255,7 @@ describe("buildSystemPrompt — turn context (TS-3)", () => {
       currentGap: null,
       resolvedCount: 1,
       totalGaps: 1,
+      gapStage: "probe",
       valueMatchesFinalAnswer: false,
     });
 
