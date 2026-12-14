@@ -74,3 +74,17 @@ Server-component pages under `app/dashboard`, `app/courses`, `app/login`, etc.; 
 - When adding a query function, follow the existing shape: typed return, `console.error` + return empty/null on Supabase error, use the injected/SSR client — and add a colocated `*.test.ts`.
 - Keep Claude models and thresholds in `app/tutor/constants.ts`, not inline.
 - Supabase MCP server (`.mcp.json`) requires interactive auth before its tools are usable.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in GitHub Issues for `Ashby-Core/math-mate` (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-label vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
