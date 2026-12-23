@@ -50,6 +50,25 @@ describe("getActiveSession", () => {
     expect(row?.gapState).toEqual({ gaps: [] });
   });
 
+  it("carries the gap stage through from the jsonb, untouched", async () => {
+    // The query layer passes gap_state through verbatim; normalizing a missing
+    // stage is fromPersisted's job, so a row that has one must arrive intact.
+    const { client } = fakeSupabase({
+      data: [
+        {
+          id: "s1",
+          phase: "gap_check",
+          status: "active",
+          gap_state: { gaps, stage: "recheck" },
+          solve_attempt_recorded: false,
+        },
+      ],
+      error: null,
+    });
+    const row = await getActiveSession(client, "u1", "p1");
+    expect(row?.gapState).toEqual({ gaps, stage: "recheck" });
+  });
+
   it("defaults solveAttemptRecorded to false when the column is missing (legacy row)", async () => {
     const { client } = fakeSupabase({
       data: [{ id: "s1", phase: "intro", status: "active", gap_state: null }],
@@ -178,6 +197,7 @@ describe("createSession", () => {
     phase: "intro",
     status: "active",
     gaps,
+    gapStage: "probe",
     solveAttemptRecorded: false,
   };
 
@@ -195,7 +215,7 @@ describe("createSession", () => {
         problem_id: "p1",
         phase: "intro",
         status: "active",
-        gap_state: { gaps },
+        gap_state: { gaps, stage: "probe" },
         solve_attempt_recorded: false,
       }),
     );
@@ -271,6 +291,7 @@ describe("updateSessionState", () => {
     phase: "review",
     status: "completed",
     gaps,
+    gapStage: "probe",
     solveAttemptRecorded: true,
   };
 
@@ -281,7 +302,7 @@ describe("updateSessionState", () => {
       expect.objectContaining({
         phase: "review",
         status: "completed",
-        gap_state: { gaps },
+        gap_state: { gaps, stage: "probe" },
         solve_attempt_recorded: true,
       }),
     );

@@ -15,6 +15,17 @@ function systemPromptOf(create: ReturnType<typeof vi.fn>): string {
   return params.system as string;
 }
 
+/** Pulls the request params out of the first call the mocked `create` received. */
+function paramsOf(create: ReturnType<typeof vi.fn>): {
+  max_tokens: number;
+  output_config: {
+    format: { schema: { properties: Record<string, unknown>; required: string[] } };
+  };
+} {
+  const [params] = create.mock.calls[0] as [unknown];
+  return params as ReturnType<typeof paramsOf>;
+}
+
 /** Pulls the `messages` array out of the first call the mocked `create` received. */
 function messagesOf(
   create: ReturnType<typeof vi.fn>,
@@ -255,6 +266,52 @@ describe("judgeTurn", () => {
     // valueMatchesFinalAnswer is a solve-only concept — gap_check must not set
     // it, since TurnContext only reads it for the solve-phase nudge.
     expect(result.valueMatchesFinalAnswer).toBeUndefined();
+  });
+
+  it("asks the gap_check judge to work out the answer before grading", async () => {
+    // gap_check has no answer key, so the judge has to solve the tutor's ad-hoc
+    // question itself. Grading it straight out of a two-boolean schema passed
+    // plainly wrong answers ~40% of the time; the expectedAnswer field is the
+    // workspace that fixed it, and it must come first so the model commits to
+    // an answer before a verdict.
+    const { anthropic, create } = makeAnthropic(
+      JSON.stringify({ expectedAnswer: "11", isAttempt: true, correct: false }),
+    );
+    const result = await judgeTurn({
+      anthropic,
+      phase: "gap_check",
+      history: [],
+      studentMessage: "14",
+      currentGap: { topicId: "t1", name: "Adding Fractions", resolved: false },
+    });
+
+    const { output_config, max_tokens } = paramsOf(create);
+    expect(Object.keys(output_config.format.schema.properties)[0]).toBe(
+      "expectedAnswer",
+    );
+    expect(output_config.format.schema.required).toContain("expectedAnswer");
+    expect(max_tokens).toBeGreaterThan(128); // room for the working
+    expect(result).toEqual({ isAttempt: true, correct: false });
+  });
+
+  it("does not add the gap_check working field to the solve schema", async () => {
+    // solve is handed the problem's answer, so it only compares — leave its
+    // verified behavior and token cost alone.
+    const { anthropic, create } = makeAnthropic(
+      JSON.stringify({ isAttempt: true, correct: true }),
+    );
+    await judgeTurn({
+      anthropic,
+      phase: "solve",
+      history: [],
+      studentMessage: "7/8",
+      correctAnswer: "7/8",
+      isFinalAttempt: true,
+    });
+
+    expect(
+      Object.keys(paramsOf(create).output_config.format.schema.properties),
+    ).toEqual(["isAttempt", "correct"]);
   });
 
   it("grades the gap_check phase against the named prerequisite topic", async () => {

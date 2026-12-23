@@ -9,6 +9,7 @@ import {
   toDisplayMessages,
   toSessionResponse,
   toSidebar,
+  toTurnMeta,
 } from "./responseShape";
 
 const FRACTIONS = "11111111-1111-1111-1111-111111111111" as UUID;
@@ -44,18 +45,21 @@ const intro: TutoringState = {
   phase: "intro",
   status: "active",
   gaps,
+  gapStage: "probe",
   solveAttemptRecorded: false,
 };
 const gapCheck: TutoringState = {
   phase: "gap_check",
   status: "active",
   gaps,
+  gapStage: "probe",
   solveAttemptRecorded: false,
 };
 const solve: TutoringState = {
   phase: "solve",
   status: "active",
   gaps: gaps.map((g) => ({ ...g, resolved: true })),
+  gapStage: "probe",
   solveAttemptRecorded: false,
 };
 const review: TutoringState = { ...solve, phase: "review" };
@@ -141,6 +145,35 @@ describe("toSidebar", () => {
       phase: "gap_check",
       unlocked: false,
     });
+  });
+});
+
+describe("gap stage — server-side only", () => {
+  // The gap stage gates when a gap resolves; the client has no use for it and
+  // the problem stays locked through every stage anyway. Keeping it off the
+  // wire also sidesteps TutorShell's meta handler, which destructures a fixed
+  // set of fields and would silently drop a new one on turn updates.
+  it("does not put the gap stage on the wire", () => {
+    const meta = toTurnMeta({
+      state: { ...gapCheck, gapStage: "recheck" },
+      profile,
+      problem,
+    });
+    expect(Object.keys(meta)).not.toContain("gapStage");
+    expect(JSON.stringify(meta)).not.toContain("recheck");
+  });
+
+  it("still shows the gap as checking, unresolved, mid re-teach", () => {
+    for (const gapStage of ["reteach", "recheck"] as const) {
+      const state: TutoringState = { ...gapCheck, gapStage };
+      const { unlocked, topics } = toApiProblem(profile, problem, state);
+      expect(unlocked).toBe(false);
+      expect(tagFor(topics, FRACTIONS)).toBe("checking");
+      expect(toSidebar(profile, problem, state).stats).toMatchObject({
+        gapsResolved: 0,
+        gapsTotal: 2,
+      });
+    }
   });
 });
 

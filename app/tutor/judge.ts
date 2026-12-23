@@ -44,21 +44,56 @@ export type JudgeArgs = {
   isFinalAttempt?: boolean;
 };
 
-const JUDGE_SCHEMA = {
+const IS_ATTEMPT_FIELD = {
+  type: "boolean",
+  description:
+    "true if the student's latest message tries to answer the tutor's question; false if it is a question, request for help, or off-topic chatter.",
+} as const;
+
+/** solve: the problem's answer is in the prompt, so this is a comparison. */
+const SOLVE_JUDGE_SCHEMA = {
   type: "object",
   properties: {
-    isAttempt: {
-      type: "boolean",
-      description:
-        "true if the student's latest message tries to answer the tutor's question; false if it is a question, request for help, or off-topic chatter.",
-    },
+    isAttempt: IS_ATTEMPT_FIELD,
     correct: {
       type: "boolean",
       description:
-        "true only if isAttempt and the value is mathematically equivalent to the problem's final answer; false otherwise. (In solve, whether this counts as finishing the problem is decided separately from this field — see judgeTurn.)",
+        "true only if isAttempt and the value is mathematically equivalent to the problem's final answer; false otherwise. (Whether this counts as finishing the problem is decided separately from this field — see judgeTurn.)",
     },
   },
   required: ["isAttempt", "correct"],
+  additionalProperties: false,
+} as const;
+
+/**
+ * gap_check: there is no answer key — the tutor invents its check-in question
+ * on the fly — so the judge has to solve that question before it can grade the
+ * reply, and structured output leaves it nowhere to do that. `expectedAnswer`
+ * is that workspace, and it is listed FIRST so the model commits to an answer
+ * before it commits to a verdict.
+ *
+ * This is not cosmetic. A run of judgeEval against the shared solve-shaped
+ * schema graded a plainly wrong answer ("14" to "if g(x) = 4x + 3, what is
+ * g(2)?") as CORRECT 3/8 and 4/8 — a false pass that would clear a gap the
+ * student had not cleared. Rewording the prompt alone did not move it (three
+ * variants, still 3-4/8); adding this field took every fixture to 8/8.
+ */
+const GAP_JUDGE_SCHEMA = {
+  type: "object",
+  properties: {
+    expectedAnswer: {
+      type: "string",
+      description:
+        "What a correct response to the tutor's question is, in under 30 words. Show the arithmetic if it asked for a value.",
+    },
+    isAttempt: IS_ATTEMPT_FIELD,
+    correct: {
+      type: "boolean",
+      description:
+        "true only if isAttempt and the student's response is consistent with expectedAnswer for what the tutor actually asked; false if it is wrong or contradicts it. Being shorter or less computed than expectedAnswer is not by itself wrong.",
+    },
+  },
+  required: ["expectedAnswer", "isAttempt", "correct"],
   additionalProperties: false,
 } as const;
 
@@ -66,13 +101,14 @@ function judgeSystemPrompt(args: JudgeArgs): string {
   if (args.phase === "gap_check") {
     return `You are a strict grader inside a math tutoring system. Read the conversation and judge ONLY the student's most recent message against the question the tutor just asked.
 
-The student is answering a follow-up question about the prerequisite topic "${
+The tutor invented that question on the fly to check the student on the prerequisite topic "${
       args.currentGap?.name ?? "(unknown topic)"
-    }".
+    }", so there is no answer key. Work out for yourself what a correct response to it looks like, then compare the student's response to that.
 
-Decide two things:
+Decide, in order:
+- expectedAnswer: what a correct response to the tutor's question is. If the tutor asked for a value, work it out and show the arithmetic. If the tutor asked the student to explain or describe something, state the idea the student has to convey — do NOT invent a numeric requirement the tutor did not ask for.
 - isAttempt: did the student actually try to answer that question? A clarifying question, "I don't get it", or off-topic chatter is NOT an attempt.
-- correct: if it is an attempt, is the answer correct? Judge mathematical equivalence, not exact text — e.g. 7/8, 0.875, and "seven eighths" are all equal.
+- correct: true only if it is an attempt AND it is consistent with expectedAnswer. Judge meaning, not exact text: 7/8, 0.875 and "seven eighths" are all equal. Grade against what the TUTOR asked for, not against everything expectedAnswer happens to mention: if the tutor asked the student to explain something, a response conveying the right idea is correct even when it computes no value and stops earlier than expectedAnswer did. Say false only when the student's response is wrong or contradicts expectedAnswer — not merely because it is shorter.
 
 Respond using the required structured format only.`;
   }
@@ -113,6 +149,11 @@ Respond using the required structured format only.`;
  * `{ isAttempt: false, correct: false }` if the model output can't be parsed,
  * so a flaky judge response never advances the phase or fires the MI pipeline.
  *
+ * The two phases use different schemas: solve is handed the problem's answer
+ * and only compares, while gap_check must first work out the answer to a
+ * question the tutor invented — see `GAP_JUDGE_SCHEMA` for why that needs its
+ * own field, and `judgeEval.test.ts` for the rates that showed it.
+ *
  * In solve, a value match is only ever treated as *finishing the problem* when
  * `args.isFinalAttempt` is true. This is enforced here in code, not left to the
  * model's prompt-following: an eval showed the model does not reliably apply an
@@ -122,12 +163,20 @@ Respond using the required structured format only.`;
  * done, and it costs one extra scaffold turn, not a wrongly-ended session.
  */
 export async function judgeTurn(args: JudgeArgs): Promise<JudgeResult> {
+  const isGapCheck = args.phase === "gap_check";
   const response = await args.anthropic.messages.create({
     model: JUDGE_MODEL,
-    max_tokens: 128,
+    // gap_check needs room for the expectedAnswer working; solve only emits
+    // two booleans.
+    max_tokens: isGapCheck ? 256 : 128,
     system: judgeSystemPrompt(args),
     messages: [...args.history, { role: "user", content: args.studentMessage }],
-    output_config: { format: { type: "json_schema", schema: JUDGE_SCHEMA } },
+    output_config: {
+      format: {
+        type: "json_schema",
+        schema: isGapCheck ? GAP_JUDGE_SCHEMA : SOLVE_JUDGE_SCHEMA,
+      },
+    },
   });
 
   const text = response.content.find((b) => b.type === "text")?.text;
