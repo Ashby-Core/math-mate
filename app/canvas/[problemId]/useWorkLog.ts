@@ -16,7 +16,6 @@ import {
 } from "./workSync";
 
 const SEND_EVERY_MS = 5000;
-/** Browsers refuse larger `keepalive` bodies. */
 const KEEPALIVE_LIMIT = 64_000;
 
 /** How long to wait for another holder of this Problem to let go. */

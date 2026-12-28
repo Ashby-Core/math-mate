@@ -89,10 +89,6 @@ export function createWorkSync(args: {
 
   return {
     flush,
-    /**
-     * Sends without waiting for a request already in flight, which may not
-     * outlive the page. The server skips whatever it receives twice.
-     */
     flushNow: report,
     async add(events: WorkEvent[]) {
       await buffer.put(sessionId, encodeEvents(events));
