@@ -15,8 +15,7 @@ export const MISCONCEPTION_MODEL = "claude-haiku-4-5-20251001";
  */
 export const JUDGE_MODEL = "claude-haiku-4-5";
 
-// Canvas tutor models. Separate from the chat tutor's above, which stay as they
-// are until the chat tutor is removed.
+// Canvas tutor models, separate from the chat tutor's above.
 
 /** Vision model that judges a Check of the Student's Work. */
 export const CHECK_MODEL = "claude-sonnet-5-6";
@@ -30,7 +29,7 @@ export const CANVAS_JUDGE_MODEL = "claude-haiku-5-5";
 /**
  * `output_config.effort` for the Check and reply calls. Always set explicitly,
  * since the model's own default is higher. Low keeps a Check within a couple of
- * seconds; tune against the handwriting prototype's samples.
+ * seconds.
  */
 export const CANVAS_EFFORT = "low";
 
