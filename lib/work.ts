@@ -30,6 +30,9 @@ export type WorkEvent = WorkAction & { seq: number; t: number };
  */
 export type EncodedEvent = (number | string | number[])[];
 
+/** The `seq` of an event in its encoded form. */
+export const encodedSeq = (e: EncodedEvent) => e[0] as number;
+
 /** How far (in Canvas units) simplification may move a stroke's path. */
 const TOLERANCE = 0.75;
 
@@ -214,4 +217,42 @@ export function highestContiguousSeq(ranges: SeqRange[]): number {
     highest = Math.max(highest, r.lastSeq);
   }
   return highest;
+}
+
+/**
+ * Renumbers events this device never got to the server so they follow a log
+ * that has since been written elsewhere. A new stroke whose id the other
+ * writer also used gets a fresh one, and later erases and undos follow it.
+ */
+export function rebaseUnsent(stored: WorkEvent[], unsent: WorkEvent[]): WorkEvent[] {
+  const addedId = (e: WorkEvent) => (e.kind === "stroke_added" ? e.stroke.id : 0);
+  const from = Math.min(...unsent.map((e) => e.seq));
+  const theirs = new Set(stored.filter((e) => e.seq >= from).map(addedId));
+  let nextId = Math.max(0, ...[...stored, ...unsent].map(addedId));
+  const lastSeq = Math.max(0, ...stored.map((e) => e.seq));
+
+  const ids = new Map<number, number>();
+  const seqs = new Map<number, number>();
+  const idOf = (id: number) => ids.get(id) ?? id;
+
+  return [...unsent]
+    .sort((a, b) => a.seq - b.seq)
+    .map((e, i) => {
+      seqs.set(e.seq, lastSeq + i + 1);
+      if (e.kind === "stroke_added" && e.undoes === undefined && theirs.has(e.stroke.id)) {
+        ids.set(e.stroke.id, ++nextId);
+      }
+      const moved = {
+        ...e,
+        seq: lastSeq + i + 1,
+        ...(e.undoes === undefined ? {} : { undoes: seqs.get(e.undoes) ?? e.undoes }),
+      };
+      if (moved.kind === "stroke_added") {
+        return { ...moved, stroke: { ...moved.stroke, id: idOf(moved.stroke.id) } };
+      }
+      if (moved.kind === "stroke_erased") {
+        return { ...moved, strokeIds: moved.strokeIds.map(idOf) };
+      }
+      return moved;
+    });
 }

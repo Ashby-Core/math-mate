@@ -4,6 +4,7 @@ import { getSessionById } from "@/app/queries/sessions";
 import { getWorkBatches, getWorkRanges, insertWorkBatch } from "@/app/queries/workBatches";
 import {
   decodeEvents,
+  encodedSeq,
   encodeEvents,
   highestContiguousSeq,
   type EncodedEvent,
@@ -33,7 +34,7 @@ function parseBatch(body: unknown): Entry[] | null {
 }
 
 /** Splits entries into runs of consecutive seqs, one batch row each. */
-function runs(entries: Entry[]): Entry[][] {
+function contiguousRuns(entries: Entry[]): Entry[][] {
   const out: Entry[][] = [];
   for (const entry of entries) {
     const run = out.at(-1);
@@ -76,7 +77,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (repeated.length) {
       const batches = await getWorkBatches(supabase, sessionId);
       if (!batches) return error(500, "Could not read Work");
-      const held = new Map(batches.flatMap((b) => b.events).map((e) => [e[0], JSON.stringify(e)]));
+      const held = new Map(batches.flatMap((b) => b.events).map((e) => [encodedSeq(e), JSON.stringify(e)]));
       if (repeated.some((e) => held.get(e.seq) !== JSON.stringify(e.encoded))) {
         return error(409, "This Work was changed somewhere else", "conflict");
       }
@@ -88,7 +89,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const added: SeqRange[] = [];
     let raced = false;
-    for (const run of runs(fresh)) {
+    for (const run of contiguousRuns(fresh)) {
       const range = { firstSeq: run[0].seq, lastSeq: run.at(-1)!.seq };
       const result = await insertWorkBatch(supabase, {
         sessionId,

@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeEvents, type EncodedEvent, type WorkEvent } from "@/lib/work";
-import { createWorkSync, loadWork, memoryBuffer, type EventBuffer, type SendResult } from "./workSync";
+import {
+  createWorkSync,
+  loadWork,
+  memoryBuffer,
+  withFallback,
+  type EventBuffer,
+  type SendResult,
+} from "./workSync";
 
 const cleared = (seq: number): WorkEvent => ({ seq, t: 0, kind: "cleared" });
 const range = (first: number, last: number) =>
@@ -64,6 +71,41 @@ describe("createWorkSync", () => {
     expect(sent).toEqual([[1, 2]]);
   });
 
+  it.each(["conflict", "inactive"] as const)("stops sending after %s", async (result) => {
+    let calls = 0;
+    reply = async () => (calls++, result);
+    const s = sync();
+    await s.add(range(1, 1));
+    await s.flush();
+    expect(await s.flush()).toBe(result);
+    expect(calls).toBe(1);
+  });
+
+  it("carries on after the buffer fails once", async () => {
+    const all = buffer.all;
+    const s = sync();
+    await s.add(range(1, 1));
+    buffer.all = () => Promise.reject(new Error("disk"));
+    expect(await s.flush()).toBe("offline");
+    buffer.all = all;
+    expect(await s.flush()).toBe("saved");
+    expect(sent).toEqual([[1]]);
+  });
+
+  it("can send past a request that is still in flight, as the page is hidden", async () => {
+    let release = () => {};
+    reply = () => new Promise((resolve) => (release = () => resolve("saved")));
+    const s = sync();
+    await s.add(range(1, 1));
+    void s.flush();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    reply = async () => "saved";
+    await s.add(range(2, 2));
+    await s.flushNow();
+    expect(sent).toEqual([[1, 2]]);
+    release();
+  });
+
   it("sends Work left over from before a reload", async () => {
     await buffer.put("s1", encodeEvents(range(3, 4)));
     await sync().flush();
@@ -85,5 +127,33 @@ describe("loadWork", () => {
     const events = await loadWork(buffer, "s1", encodeEvents(range(1, 2)));
     expect(events.map((e) => e.seq)).toEqual([1, 2, 3]);
     expect(await unsent()).toEqual([3]);
+  });
+
+  it("keeps this device's Work when the server's log has moved on without it", async () => {
+    await buffer.put("s1", encodeEvents(range(1, 3)));
+    const elsewhere = encodeEvents(range(1, 2).map((e) => ({ ...e, t: 50 })));
+    const events = await loadWork(buffer, "s1", elsewhere);
+    expect(events.map((e) => [e.seq, e.t])).toEqual([
+      [1, 50],
+      [2, 50],
+      [3, 0],
+      [4, 0],
+      [5, 0],
+    ]);
+    expect(await unsent()).toEqual([3, 4, 5]);
+  });
+});
+
+describe("withFallback", () => {
+  it("holds events in memory when the device buffer can't write them", async () => {
+    const broken: EventBuffer = {
+      ...memoryBuffer(),
+      put: () => Promise.reject(new Error("quota")),
+    };
+    const safe = withFallback(broken);
+    await safe.put("s1", encodeEvents(range(1, 2)));
+    expect((await safe.all("s1")).map((e) => e[0])).toEqual([1, 2]);
+    await safe.remove("s1", [1]);
+    expect((await safe.all("s1")).map((e) => e[0])).toEqual([2]);
   });
 });

@@ -1,7 +1,7 @@
 // Decides which pointers write on the Canvas: palm rejection (touch is ignored
 // while a pen is active) and two-finger scrolling.
+import type { StrokeTool } from "@/lib/work";
 
-export type PointerKind = "pen" | "touch" | "mouse";
 
 /** How long after a pen was last down or hovering a touch still counts as a palm. */
 const PEN_LINGER_MS = 1000;
@@ -9,7 +9,7 @@ const PEN_LINGER_MS = 1000;
 const PAN_WINDOW_MS = 200;
 
 export function createPointerGate() {
-  let writer: { id: number; kind: PointerKind; since: number } | null = null;
+  let writer: { id: number; kind: StrokeTool; since: number } | null = null;
   const panning = new Set<number>();
   let penAt = -Infinity;
 
@@ -18,7 +18,7 @@ export function createPointerGate() {
      * `"draw"` starts a stroke; `"replace"` does too, after discarding the one
      * in progress; `"pan"` discards it and scrolls; `"ignore"` does nothing.
      */
-    down(id: number, kind: PointerKind, time: number): "draw" | "replace" | "pan" | "ignore" {
+    down(id: number, kind: StrokeTool, time: number): "draw" | "replace" | "pan" | "ignore" {
       if (kind === "pen") {
         penAt = time;
         if (writer?.kind === "pen") return "ignore";

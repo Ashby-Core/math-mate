@@ -6,6 +6,7 @@ import {
   type WorkAction,
   type WorkEvent,
 } from "@/lib/work";
+import type { SessionStatus } from "@/app/tutor/stateMachine";
 import {
   createWorkSync,
   loadWork,
@@ -18,9 +19,30 @@ const SEND_EVERY_MS = 5000;
 /** Browsers refuse larger `keepalive` bodies. */
 const KEEPALIVE_LIMIT = 64_000;
 
+/** How long to wait for another holder of this Problem to let go. */
+const LOCK_WAIT_MS = 500;
+
+/**
+ * Makes this tab the only one writing a Problem's Work on this device (tabs
+ * share the buffer, and would overwrite each other's events). Resolves to the
+ * release function, or null if another tab has it.
+ */
+function lockProblem(problemId: string): Promise<(() => void) | null> {
+  if (!navigator.locks) return Promise.resolve(() => {});
+  return new Promise((resolve) => {
+    navigator.locks
+      .request(
+        `math-mate-work:${problemId}`,
+        { signal: AbortSignal.timeout(LOCK_WAIT_MS) },
+        () => new Promise<void>((release) => resolve(release)),
+      )
+      .catch(() => resolve(null));
+  });
+}
+
 type Session = {
   sessionId: string;
-  status: "active" | "completed" | "abandoned";
+  status: SessionStatus;
   problem: { id: string; questionContent: string };
 };
 
@@ -59,6 +81,10 @@ export function useWorkLog(problemId: string, beforeHidden: () => void) {
 
     async function open() {
       setError(null);
+      const release = await lockProblem(problemId);
+      if (!release) throw new Error("This Problem is already open in another tab.");
+      if (cancelled) return release();
+      cleanups.push(release);
       const res = await fetch("/api/canvas-sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -75,7 +101,15 @@ export function useWorkLog(problemId: string, beforeHidden: () => void) {
         sessionId: opened.sessionId,
         buffer,
         send: (batch) => sendBatch(opened.sessionId, batch),
-        onStatus: setSyncStatus,
+        onStatus: (status) => {
+          if (cancelled) return;
+          setSyncStatus(status);
+          // Reopening merges this device's Work with what was written elsewhere.
+          if (status === "conflict") {
+            hiddenRef.current();
+            setAttempt((n) => n + 1);
+          }
+        },
       });
       syncRef.current = sync;
       eventsRef.current = log;
@@ -86,14 +120,16 @@ export function useWorkLog(problemId: string, beforeHidden: () => void) {
       const flush = () => void sync.flush();
       const hide = () => {
         hiddenRef.current();
-        flush();
+        void sync.flushNow();
       };
       const onVisibility = () => document.visibilityState === "hidden" && hide();
       const timer = window.setInterval(flush, SEND_EVERY_MS);
       window.addEventListener("online", flush);
       window.addEventListener("pagehide", hide);
       document.addEventListener("visibilitychange", onVisibility);
-      cleanups.push(() => {
+      // Ahead of the lock release, so the last send starts while it is held.
+      cleanups.unshift(() => {
+        syncRef.current = null;
         window.clearInterval(timer);
         window.removeEventListener("online", flush);
         window.removeEventListener("pagehide", hide);
@@ -109,7 +145,7 @@ export function useWorkLog(problemId: string, beforeHidden: () => void) {
 
     return () => {
       cancelled = true;
-      cleanups.forEach((fn) => fn());
+      cleanups.splice(0).forEach((fn) => fn());
     };
   }, [problemId, attempt]);
 

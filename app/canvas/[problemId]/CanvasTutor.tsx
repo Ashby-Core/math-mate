@@ -2,9 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/app/components/ui/button";
-import { replay, strokesAt, undoActions, type Point, type Stroke } from "@/lib/work";
+import {
+  replay,
+  strokesAt,
+  undoActions,
+  type Point,
+  type Stroke,
+  type StrokeTool,
+} from "@/lib/work";
 import { drawProblem, drawStroke, problemBottom, WIDTH } from "./draw";
-import { createPointerGate, type PointerKind } from "./pointerGate";
+import { createPointerGate } from "./pointerGate";
 import { useWorkLog } from "./useWorkLog";
 import type { SyncStatus } from "./workSync";
 
@@ -21,11 +28,12 @@ const STATUS_TEXT: Record<SyncStatus, string> = {
   saved: "Saved",
   saving: "Saving…",
   offline: "Offline: your Work is kept on this device",
-  conflict: "This Problem was written on somewhere else. Reload to continue.",
+  conflict: "Adding Work written on another device…",
   inactive: "This Session is over, so new Work isn't being saved.",
 };
 
-type InProgress = { erasing: boolean; points: Point[]; tool: PointerKind };
+/** A pen stroke or an eraser swipe that hasn't been lifted yet. */
+type InProgress = { erasing: boolean; erased: Set<number>; points: Point[]; tool: StrokeTool };
 
 export default function CanvasTutor({ problemId }: { problemId: string }) {
   const [tool, setTool] = useState<"pen" | "eraser">("pen");
@@ -82,7 +90,9 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     const current = drawingRef.current;
     onTiles((ctx) => {
       drawProblem(ctx, problem);
-      strokesRef.current.forEach((s) => drawStroke(ctx, s));
+      strokesRef.current.forEach((s) => {
+        if (!current?.erased.has(s.id)) drawStroke(ctx, s);
+      });
       if (current && !current.erasing) {
         drawStroke(ctx, { points: current.points, width: PEN_WIDTH });
       }
@@ -111,17 +121,25 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     };
   }
 
-  function eraseAt(at: Point) {
-    // Read the log, not the last render: several moves can land between renders.
-    const hit = strokesAt(replay(eventsRef.current), at, ERASER_RADIUS);
-    if (hit.length) append([{ kind: "stroke_erased", strokeIds: hit }]);
+  /** Hides what the eraser touches; the whole swipe is logged as one erase. */
+  function eraseAt(swipe: InProgress, at: Point) {
+    const left = strokesRef.current.filter((s) => !swipe.erased.has(s.id));
+    const hit = strokesAt(left, at, ERASER_RADIUS);
+    if (!hit.length) return;
+    hit.forEach((id) => swipe.erased.add(id));
+    redraw();
   }
 
-  /** Ends the stroke in progress and adds it to the log. */
+  /** Ends the stroke or swipe in progress and adds it to the log. */
   function commit() {
     const current = drawingRef.current;
     drawingRef.current = null;
-    if (!current || current.erasing) return;
+    if (!current) return;
+    if (current.erasing) {
+      const strokeIds = [...current.erased];
+      if (strokeIds.length) append([{ kind: "stroke_erased", strokeIds }]);
+      return;
+    }
     const lastId = eventsRef.current.reduce(
       (max, e) => (e.kind === "stroke_added" ? Math.max(max, e.stroke.id) : max),
       0,
@@ -132,7 +150,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   commitRef.current = commit;
 
   function onPointerDown(e: React.PointerEvent) {
-    const kind = e.pointerType as PointerKind;
+    const kind = e.pointerType as StrokeTool;
     if (kind === "mouse" && e.button !== 0) return;
     const action = gateRef.current.down(e.pointerId, kind, e.timeStamp);
     if (kind === "touch") panRef.current.set(e.pointerId, e.clientY);
@@ -148,8 +166,8 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
 
     const erasing = tool === "eraser" || (e.buttons & ERASER_BUTTON) !== 0;
     const point = toPoint(e.nativeEvent);
-    drawingRef.current = { erasing, points: [point], tool: kind };
-    if (erasing) eraseAt(point);
+    drawingRef.current = { erasing, erased: new Set(), points: [point], tool: kind };
+    if (erasing) eraseAt(drawingRef.current, point);
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -169,7 +187,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [];
     const points = (coalesced.length ? coalesced : [e.nativeEvent]).map(toPoint);
     if (current.erasing) {
-      points.forEach(eraseAt);
+      points.forEach((p) => eraseAt(current, p));
       return;
     }
     const segment = [current.points[current.points.length - 1], ...points];
@@ -178,7 +196,13 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   }
 
   function onPointerEnd(e: React.PointerEvent) {
-    if (gateRef.current.role(e.pointerId) === "draw") commit();
+    if (gateRef.current.role(e.pointerId) === "draw") {
+      // A cancelled touch is one the device decided wasn't writing (a palm).
+      if (e.type === "pointercancel" && e.pointerType === "touch") {
+        drawingRef.current = null;
+        redraw();
+      } else commit();
+    }
     gateRef.current.up(e.pointerId, e.timeStamp);
     panRef.current.delete(e.pointerId);
   }

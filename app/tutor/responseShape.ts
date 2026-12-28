@@ -213,7 +213,7 @@ export function toSessionResponse(args: {
 /** What the Canvas tutor receives on open: the Problem (never its answer) and the stored Work. */
 export function toCanvasSessionResponse(args: {
   sessionId: string;
-  status: string;
+  status: SessionStatus;
   problem: Problem;
   events: EncodedEvent[];
 }) {

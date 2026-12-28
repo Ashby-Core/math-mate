@@ -3,6 +3,7 @@ import {
   decodeEvents,
   encodeEvents,
   highestContiguousSeq,
+  rebaseUnsent,
   replay,
   strokesAt,
   undoActions,
@@ -168,5 +169,33 @@ describe("highestContiguousSeq", () => {
 
   it("stops at the first hole, whatever order the ranges are in", () => {
     expect(highestContiguousSeq([range(8, 9), range(1, 3), range(4, 6)])).toBe(6);
+  });
+});
+
+describe("rebaseUnsent", () => {
+  // Both devices share stroke 1, then each writes on without seeing the other.
+  const stored = log(add(1), add(2), add(3));
+  const mine = log(add(1), add(2), erase(1, 2))
+    .slice(1)
+    .map((e) => (e.kind === "stroke_added" ? { ...e, stroke: stroke(2, 900) } : e));
+  const undone: WorkEvent = { ...erase(2), seq: 4, t: 9, undoes: 2 };
+  const rebased = rebaseUnsent(stored, [...mine, undone]);
+  const merged = [...stored, ...rebased];
+
+  it("numbers this device's events after the stored ones", () => {
+    expect(rebased.map((e) => e.seq)).toEqual([4, 5, 6]);
+  });
+
+  it("keeps both devices' strokes apart, and erases and undo still point at the same ones", () => {
+    const seen = replay(merged, 4);
+    expect(seen.map((s) => [s.id, s.points[0].x])).toEqual([
+      [1, 100],
+      [2, 200],
+      [3, 300],
+      [4, 900],
+    ]);
+    // The erase took the shared stroke and this device's own, not the other's.
+    expect(ids(replay(merged, 5))).toEqual([2, 3]);
+    expect(rebased[2]).toMatchObject({ strokeIds: [4], undoes: 4 });
   });
 });

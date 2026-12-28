@@ -6,7 +6,7 @@ import { buildProfile } from "@/app/queries/profile";
 import { createSession, getActiveSession, getResumableSession } from "@/app/queries/sessions";
 import { getWorkBatches } from "@/app/queries/workBatches";
 import { isProblemUnlocked } from "@/app/tutor/problemLock";
-import { initTutoringState } from "@/app/tutor/stateMachine";
+import { initTutoringState, type SessionStatus } from "@/app/tutor/stateMachine";
 import { toCanvasSessionResponse } from "@/app/tutor/responseShape";
 
 // POST /api/canvas-sessions: create or resume the Session behind the dev-only
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     return error(403, "Not enrolled in this course");
   }
 
-  let session: { id: string; status: string } | null = await getResumableSession(
+  let session: { id: string; status: SessionStatus } | null = await getResumableSession(
     supabase,
     user.id,
     problemId,

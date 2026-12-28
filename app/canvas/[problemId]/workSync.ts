@@ -1,4 +1,11 @@
-import { decodeEvents, encodeEvents, type EncodedEvent, type WorkEvent } from "@/lib/work";
+import {
+  decodeEvents,
+  encodedSeq,
+  encodeEvents,
+  rebaseUnsent,
+  type EncodedEvent,
+  type WorkEvent,
+} from "@/lib/work";
 
 // Gets Work events from the Canvas to the server. Every event is put in a
 // device-side buffer first and only removed once the server has it, so a
@@ -10,6 +17,8 @@ export interface EventBuffer {
   /** In `seq` order. */
   all(sessionId: string): Promise<EncodedEvent[]>;
   remove(sessionId: string, seqs: number[]): Promise<void>;
+  /** Removes `seqs` and puts `events` as one change. */
+  replace(sessionId: string, seqs: number[], events: EncodedEvent[]): Promise<void>;
 }
 
 /**
@@ -24,14 +33,12 @@ const BATCH_EVENTS = 50;
 /** Keeps a batch small enough to send with `keepalive` as the page is hidden. */
 const BATCH_CHARS = 60_000;
 
-const seqOf = (e: EncodedEvent) => e[0] as number;
-
 function nextBatch(events: EncodedEvent[]): EncodedEvent[] {
   const batch = events.slice(0, 1);
   let chars = JSON.stringify(batch).length;
   for (const e of events.slice(1, BATCH_EVENTS)) {
     chars += JSON.stringify(e).length + 1;
-    if (chars > BATCH_CHARS || seqOf(e) !== seqOf(batch[batch.length - 1]) + 1) break;
+    if (chars > BATCH_CHARS || encodedSeq(e) !== encodedSeq(batch[batch.length - 1]) + 1) break;
     batch.push(e);
   }
   return batch;
@@ -45,56 +52,107 @@ export function createWorkSync(args: {
 }) {
   const { sessionId, buffer, send, onStatus } = args;
   let running: Promise<SyncStatus> | null = null;
-  let waiting = 0;
+  let stopped: "conflict" | "inactive" | null = null;
+  let addedSincePass = 0;
 
   async function drain(): Promise<SyncStatus> {
     for (;;) {
-      waiting = 0;
+      if (stopped) return stopped;
+      addedSincePass = 0;
       const events = await buffer.all(sessionId);
       if (events.length === 0) return "saved";
       onStatus?.("saving");
       const batch = nextBatch(events);
       const result = await send(batch).catch((): SendResult => "retry");
-      if (result !== "saved") return result === "retry" ? "offline" : result;
-      await buffer.remove(sessionId, batch.map(seqOf));
+      if (result === "retry") return "offline";
+      if (result !== "saved") return (stopped = result);
+      await buffer.remove(sessionId, batch.map(encodedSeq));
     }
   }
 
-  /** Sends everything buffered; only one send is ever in flight. */
+  async function report(): Promise<SyncStatus> {
+    const status = await drain().catch((err): SyncStatus => {
+      console.error("Error sending Work:", err);
+      return "offline";
+    });
+    onStatus?.(status);
+    return status;
+  }
+
+  /** Sends everything buffered, one request at a time. */
   function flush(): Promise<SyncStatus> {
-    running ??= drain().then((status) => {
+    running ??= report().finally(() => {
       running = null;
-      onStatus?.(status);
-      return status;
     });
     return running;
   }
 
   return {
     flush,
+    /**
+     * Sends without waiting for a request already in flight, which may not
+     * outlive the page. The server skips whatever it receives twice.
+     */
+    flushNow: report,
     async add(events: WorkEvent[]) {
       await buffer.put(sessionId, encodeEvents(events));
-      waiting += events.length;
-      if (waiting >= BATCH_EVENTS) void flush();
+      addedSincePass += events.length;
+      if (addedSincePass >= BATCH_EVENTS) void flush();
     },
   };
 }
 
 /**
  * The log to show on open: what the server stored plus what this device never
- * got to it. Where both hold a `seq`, the server's copy wins and the buffered
- * one is dropped.
+ * got to it. Buffered events the server already has are dropped. If the server
+ * holds different events under their numbers, the Work was also written
+ * elsewhere, and this device's events are moved to follow it.
  */
 export async function loadWork(
   buffer: EventBuffer,
   sessionId: string,
   stored: EncodedEvent[],
 ): Promise<WorkEvent[]> {
-  const storedSeqs = new Set(stored.map(seqOf));
+  const held = new Map(stored.map((e) => [encodedSeq(e), JSON.stringify(e)]));
   const buffered = await buffer.all(sessionId);
-  await buffer.remove(sessionId, buffered.map(seqOf).filter((s) => storedSeqs.has(s)));
-  const unsent = buffered.filter((e) => !storedSeqs.has(seqOf(e)));
-  return decodeEvents([...stored, ...unsent]).sort((a, b) => a.seq - b.seq);
+  const saved = buffered.filter((e) => held.get(encodedSeq(e)) === JSON.stringify(e));
+  const diverged = buffered.find((e) => held.has(encodedSeq(e)) && !saved.includes(e));
+
+  const log = decodeEvents(stored);
+  let unsent = decodeEvents(buffered.filter((e) => !saved.includes(e)));
+  let stale = saved.map(encodedSeq);
+  if (diverged) {
+    stale = buffered.map(encodedSeq);
+    unsent = rebaseUnsent(log, unsent);
+  }
+  await buffer.replace(sessionId, stale, diverged ? encodeEvents(unsent) : []);
+  return [...log, ...unsent].sort((a, b) => a.seq - b.seq);
+}
+
+/** Keeps in memory whatever `primary` fails to write, so it is still sent. */
+export function withFallback(primary: EventBuffer): EventBuffer {
+  const spare = memoryBuffer();
+  const keep = async (id: string, events: EncodedEvent[], err: unknown) => {
+    console.error("Error buffering Work on this device:", err);
+    await spare.put(id, events);
+  };
+  return {
+    put: (id, events) => primary.put(id, events).catch((err) => keep(id, events, err)),
+    async all(id) {
+      const merged = new Map(
+        [...(await primary.all(id)), ...(await spare.all(id))].map((e) => [encodedSeq(e), e]),
+      );
+      return [...merged.values()].sort((a, b) => encodedSeq(a) - encodedSeq(b));
+    },
+    async remove(id, seqs) {
+      await spare.remove(id, seqs);
+      await primary.remove(id, seqs);
+    },
+    async replace(id, seqs, events) {
+      await spare.remove(id, seqs);
+      await primary.replace(id, seqs, events).catch((err) => keep(id, events, err));
+    },
+  };
 }
 
 /** A buffer that lasts only as long as the page. */
@@ -103,13 +161,17 @@ export function memoryBuffer(): EventBuffer {
   const of = (id: string) => sessions.get(id) ?? sessions.set(id, new Map()).get(id)!;
   return {
     async put(id, events) {
-      events.forEach((e) => of(id).set(seqOf(e), e));
+      events.forEach((e) => of(id).set(encodedSeq(e), e));
     },
     async all(id) {
-      return [...of(id).values()].sort((a, b) => seqOf(a) - seqOf(b));
+      return [...of(id).values()].sort((a, b) => encodedSeq(a) - encodedSeq(b));
     },
     async remove(id, seqs) {
       seqs.forEach((s) => of(id).delete(s));
+    },
+    async replace(id, seqs, events) {
+      seqs.forEach((s) => of(id).delete(s));
+      events.forEach((e) => of(id).set(encodedSeq(e), e));
     },
   };
 }
@@ -144,9 +206,9 @@ export async function openEventBuffer(): Promise<EventBuffer> {
   }
 
   // Keys are [sessionId, seq], so a session's events are one ordered key range.
-  return {
+  return withFallback({
     async put(id, events) {
-      await run("readwrite", (s) => events.forEach((e) => s.put(e, [id, seqOf(e)])));
+      await run("readwrite", (s) => events.forEach((e) => s.put(e, [id, encodedSeq(e)])));
     },
     async all(id) {
       const range = IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
@@ -155,5 +217,11 @@ export async function openEventBuffer(): Promise<EventBuffer> {
     async remove(id, seqs) {
       await run("readwrite", (s) => seqs.forEach((seq) => s.delete([id, seq])));
     },
-  };
+    async replace(id, seqs, events) {
+      await run("readwrite", (s) => {
+        seqs.forEach((seq) => s.delete([id, seq]));
+        events.forEach((e) => s.put(e, [id, encodedSeq(e)]));
+      });
+    },
+  });
 }
