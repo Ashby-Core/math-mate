@@ -4,18 +4,15 @@
 
 import { unionRects, type Rect } from "./work";
 
-export type ImageLimits = { maxEdge: number; maxTokens: number };
+export type ImageLimits = { maxEdge: number; maxTokens: number; patch: number };
 
 export type Tile = {
   /** The part of the Canvas this tile shows, in Canvas units. */
   rect: Rect;
-  /** The size of its image in pixels. */
   width: number;
   height: number;
 };
 
-/** Claude reads images in square patches this many pixels wide, one token each. */
-const PATCH = 28;
 /** Image pixels per Canvas unit, unless the limits force fewer. */
 const SCALE = 2;
 /** Blank space kept around the content. */
@@ -31,7 +28,7 @@ export function planSnapshot(
   problem: Rect,
   regions: Rect[],
   canvasWidth: number,
-  { maxEdge, maxTokens }: ImageLimits,
+  { maxEdge, maxTokens, patch }: ImageLimits,
 ): Tile[] {
   const content = unionRects([problem, ...regions]);
   const x = Math.max(0, Math.floor(content.x - MARGIN));
@@ -41,9 +38,9 @@ export function planSnapshot(
   const w = right - x;
 
   const scale = Math.min(SCALE, maxEdge / w);
-  const patchesAcross = Math.ceil((w * scale) / PATCH);
-  const patchesDown = Math.min(Math.floor(maxTokens / patchesAcross), Math.floor(maxEdge / PATCH));
-  const tallest = Math.floor((patchesDown * PATCH) / scale);
+  const patchesAcross = Math.ceil((w * scale) / patch);
+  const patchesDown = Math.min(Math.floor(maxTokens / patchesAcross), Math.floor(maxEdge / patch));
+  const tallest = Math.floor((patchesDown * patch) / scale);
 
   const blocks = [problem, ...regions].map((r) => ({
     top: Math.floor(r.y - TAG_ROOM),
@@ -53,7 +50,9 @@ export function planSnapshot(
   for (let y = top; y < bottom; ) {
     let cut = Math.min(bottom, y + tallest);
     if (cut < bottom) {
-      const straddled = () => blocks.find((b) => b.top > y && b.top < cut && cut < b.bottom);
+      // Cutting through ink beats a sliver of a tile.
+      const lowest = y + tallest / 2;
+      const straddled = () => blocks.find((b) => b.top > lowest && b.top < cut && cut < b.bottom);
       for (let block = straddled(); block; block = straddled()) cut = block.top;
     }
     const h = cut - y;

@@ -24,7 +24,6 @@ function wrap(ctx: CanvasRenderingContext2D, text: string): string[] {
   });
 }
 
-/** The space the printed Problem takes up. */
 export function problemBounds(ctx: CanvasRenderingContext2D, problem: string): Rect {
   ctx.font = FONT;
   const lines = wrap(ctx, problem);
@@ -65,21 +64,21 @@ export function drawStroke(
 }
 
 const TAG_RADIUS = 9;
+const BOX_PAD = 4;
 
-/** Boxes each Region and tags it with its number. */
 export function drawRegions(ctx: CanvasRenderingContext2D, regions: Region[]) {
   ctx.save();
   ctx.strokeStyle = "#2563eb";
   ctx.lineWidth = 1;
   ctx.setLineDash([4, 3]);
-  regions.forEach(({ bounds: b }) => ctx.strokeRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8));
+  regions.forEach(({ bounds: b }) => ctx.strokeRect(b.x - BOX_PAD, b.y - BOX_PAD, b.w + 2 * BOX_PAD, b.h + 2 * BOX_PAD));
   ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   // Tags go on last, so no other Region's box runs through a number.
   regions.forEach(({ number, bounds: b }) => {
-    const x = Math.max(TAG_RADIUS, b.x - 4);
-    const y = Math.max(TAG_RADIUS, b.y - 4);
+    const x = Math.max(TAG_RADIUS, b.x - BOX_PAD);
+    const y = Math.max(TAG_RADIUS, b.y - BOX_PAD);
     ctx.fillStyle = "#2563eb";
     ctx.beginPath();
     ctx.arc(x, y, TAG_RADIUS, 0, 2 * Math.PI);

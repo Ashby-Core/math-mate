@@ -259,8 +259,9 @@ export function rebaseUnsent(stored: WorkEvent[], unsent: WorkEvent[]): WorkEven
 
 /**
  * Version of everything that decides what a Check's snapshot looks like. Bump it
- * with any change to clustering, tag drawing or the crop and tile rules, so a
- * stored (Session, seq, version) still names one exact image.
+ * with any change to clustering, drawing (Problem, strokes, tags), the crop and
+ * tile rules or the image limits, so a stored (Session, seq, version) still
+ * names one exact image.
  */
 export const RENDERER_VERSION = 1;
 
@@ -301,12 +302,12 @@ export function unionRects(rects: Rect[]): Rect {
   };
 }
 
-type Item = { id: number; bounds: Rect; flat: boolean };
+type Item = { id: number; bounds: Rect; inkHeight: number; flat: boolean };
 
-function characterHeight(strokes: Stroke[]): number {
-  const heights = strokes
-    .map((s) => strokeBounds(s).h - s.width)
-    .filter((h) => h >= FLAT)
+function characterHeight(items: Item[]): number {
+  const heights = items
+    .filter((i) => !i.flat)
+    .map((i) => i.inkHeight)
     .sort((a, b) => a - b);
   return heights[Math.floor(heights.length / 2)] ?? DEFAULT_CHARACTER_HEIGHT;
 }
@@ -355,22 +356,25 @@ function readingOrder(regions: Omit<Region, "number">[]): Omit<Region, "number">
   const lines: Omit<Region, "number">[][] = [];
   let bottom = -Infinity;
   for (const region of [...regions].sort((a, b) => middle(a.bounds) - middle(b.bounds))) {
+    const end = region.bounds.y + region.bounds.h;
     if (middle(region.bounds) > bottom) {
       lines.push([]);
-      bottom = region.bounds.y + region.bounds.h;
+      bottom = end;
     }
+    // The shortest Region ends the line, so a tall sketch can't swallow the lines beside it.
+    bottom = Math.min(bottom, end);
     lines[lines.length - 1].push(region);
   }
   return lines.flatMap((line) => line.sort((a, b) => a.bounds.x - b.bounds.x));
 }
 
-/** The Work's Regions, numbered in reading order. */
 export function clusterRegions(strokes: Stroke[]): Region[] {
-  const height = characterHeight(strokes);
   const items = strokes.map((s) => {
     const bounds = strokeBounds(s);
-    return { id: s.id, bounds, flat: bounds.h - s.width < FLAT };
+    const inkHeight = bounds.h - s.width;
+    return { id: s.id, bounds, inkHeight, flat: inkHeight < FLAT };
   });
+  const height = characterHeight(items);
   const groups = merge(items, height).flatMap((group) => {
     if (unionRects(group.map((i) => i.bounds)).h <= TALL * height) return [group];
     // A row can hold side-by-side columns that only connected through other rows.

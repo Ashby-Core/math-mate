@@ -49,6 +49,13 @@ describe("planSnapshot", () => {
     }
   });
 
+  it("does not shred staggered columns into slivers to avoid cutting ink", () => {
+    const column = (x: number, offset: number) =>
+      Array.from({ length: 30 }, (_, i) => ({ x, y: 150 + offset + i * 100, w: 300, h: 80 }));
+    const tiles = plan([...column(50, 0), ...column(500, 50)]);
+    for (const { rect } of tiles.slice(0, -1)) expect(rect.h).toBeGreaterThan(500);
+  });
+
   it("cuts through ink that is taller than a whole tile", () => {
     const tiles = plan([{ x: 100, y: 150, w: 700, h: 3000 }]);
     expect(tiles.length).toBeGreaterThan(1);

@@ -22,9 +22,10 @@ export const CHECK_MODEL = "claude-sonnet-5-6";
 
 /**
  * The largest image `CHECK_MODEL` reads without scaling it down: its longest
- * side in pixels, and its size in 28px patches.
+ * side in pixels, and its size in square patches (one token each). Changing
+ * these changes the snapshot, so bump `RENDERER_VERSION` with them.
  */
-export const CHECK_IMAGE_LIMITS = { maxEdge: 2576, maxTokens: 4784 };
+export const CHECK_IMAGE_LIMITS = { maxEdge: 2576, maxTokens: 4784, patch: 28 };
 
 /** Text-only model that writes the Tutor's reply from a Check's judgment. */
 export const REPLY_MODEL = "claude-sonnet-5-6";

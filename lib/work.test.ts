@@ -298,6 +298,16 @@ describe("clusterRegions", () => {
     expect(grouped([...strokes].reverse())).toEqual(expected);
   });
 
+  it("reads lines top to bottom beside a tall sketch", () => {
+    const strokes = [
+      mark(1, 100, 100, 20, 30),
+      mark(2, 150, 260, 20, 30),
+      mark(3, 100, 330, 20, 30),
+      mark(4, 600, 90, 100, 300),
+    ];
+    expect(grouped(strokes)).toEqual([[1], [2], [4], [3]]);
+  });
+
   it("finds the four lines of a prototype handwriting sample", () => {
     const strokes: Stroke[] = (linearSample as [number, number[]][]).map(([id, flat]) => ({
       id,
