@@ -55,6 +55,13 @@ This is the core. No HTTP, no direct DB — the Anthropic and Supabase clients a
 - Both routes set `runtime = "nodejs"` and `dynamic = "force-dynamic"` (SDK + SSR client, never cached).
 - `app/tutor/responseShape.ts` is the **firewall**: it keeps `correctAnswer` off the wire and gates problem text behind the server-owned phase (problem stays hidden until Solve). Never serialize domain objects to the client directly — go through this layer.
 
+### Canvas tutor (being built beside the chat tutor; see `docs/adr/`)
+A dev-only route, `app/canvas/[problemId]/`, 404s in production. It shares `tutoring_sessions` rows with the chat tutor and stores Work, with no Tutor replies yet.
+- `lib/work.ts` — pure, shared by client and server: the append-only Work event log (`stroke_added` / `stroke_erased` / `cleared`, per-Session `seq`), its one compact encoder/decoder, `replay`, and undo expressed as new events.
+- `POST /api/canvas-sessions` creates or resumes the Session and returns the Problem and stored events. `POST /api/sessions/[id]/work` appends a batch; retries are deduped and the reply is the highest contiguous `seq` stored.
+- `work_event_batches` (migration 0007) is insert-and-select only under RLS. Reads return `null` on error, never `[]`.
+- `app/canvas/[problemId]/workSync.ts` buffers unsent events in IndexedDB until the server has them; `pointerGate.ts` is palm rejection and two-finger scrolling. Both are node-tested; the Canvas UI itself is checked by hand.
+
 ### Session persistence (two stores, on purpose)
 - **Durable** small state (phase, gaps, status) → `tutoring_sessions` Postgres row.
 - **Ephemeral** conversation transcript → `lib/historyCache.ts` (`HistoryCache` interface; currently `InMemoryHistoryCache`, intended to swap to Redis with no caller change). A cache miss is expected in multi-instance/serverless deploys — callers treat a miss as an empty history and continue. Transcript is deleted on completion (TTL is the safety net for abandoned sessions). Full transcript archival is out of scope; the durable learning signal lives in masteries/weaknesses.

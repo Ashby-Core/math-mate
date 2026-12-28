@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  decodeEvents,
+  encodeEvents,
+  type EncodedEvent,
+  type WorkAction,
+  type WorkEvent,
+} from "@/lib/work";
+import {
+  createWorkSync,
+  loadWork,
+  openEventBuffer,
+  type SendResult,
+  type SyncStatus,
+} from "./workSync";
+
+const SEND_EVERY_MS = 5000;
+/** Browsers refuse larger `keepalive` bodies. */
+const KEEPALIVE_LIMIT = 64_000;
+
+type Session = {
+  sessionId: string;
+  status: "active" | "completed" | "abandoned";
+  problem: { id: string; questionContent: string };
+};
+
+async function sendBatch(sessionId: string, events: EncodedEvent[]): Promise<SendResult> {
+  const body = JSON.stringify({ events });
+  const res = await fetch(`/api/sessions/${sessionId}/work`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+    keepalive: body.length < KEEPALIVE_LIMIT,
+  });
+  if (res.ok) return "saved";
+  if (res.status !== 409) return "retry";
+  return (await res.json()).code === "conflict" ? "conflict" : "inactive";
+}
+
+/**
+ * Opens the Session for a Problem and owns its Work log: replaying what was
+ * saved, appending new events, and getting them to the server.
+ * `beforeHidden` runs as the page is hidden, ahead of the last send.
+ */
+export function useWorkLog(problemId: string, beforeHidden: () => void) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [events, setEvents] = useState<WorkEvent[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("saved");
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const eventsRef = useRef<WorkEvent[]>([]);
+  const syncRef = useRef<ReturnType<typeof createWorkSync> | null>(null);
+  const hiddenRef = useRef(beforeHidden);
+  hiddenRef.current = beforeHidden;
+
+  useEffect(() => {
+    let cancelled = false;
+    const cleanups: (() => void)[] = [];
+
+    async function open() {
+      setError(null);
+      const res = await fetch("/api/canvas-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ problemId }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      const { events: stored, ...opened } = body as Session & { events: EncodedEvent[] };
+      const buffer = await openEventBuffer();
+      const log = await loadWork(buffer, opened.sessionId, stored);
+      if (cancelled) return;
+
+      const sync = createWorkSync({
+        sessionId: opened.sessionId,
+        buffer,
+        send: (batch) => sendBatch(opened.sessionId, batch),
+        onStatus: setSyncStatus,
+      });
+      syncRef.current = sync;
+      eventsRef.current = log;
+      setEvents(log);
+      setSession(opened);
+      void sync.flush();
+
+      const flush = () => void sync.flush();
+      const hide = () => {
+        hiddenRef.current();
+        flush();
+      };
+      const onVisibility = () => document.visibilityState === "hidden" && hide();
+      const timer = window.setInterval(flush, SEND_EVERY_MS);
+      window.addEventListener("online", flush);
+      window.addEventListener("pagehide", hide);
+      document.addEventListener("visibilitychange", onVisibility);
+      cleanups.push(() => {
+        window.clearInterval(timer);
+        window.removeEventListener("online", flush);
+        window.removeEventListener("pagehide", hide);
+        document.removeEventListener("visibilitychange", onVisibility);
+        flush();
+      });
+    }
+
+    open().catch((err) => {
+      console.error("Error opening the Canvas:", err);
+      if (!cancelled) setError(err instanceof Error ? err.message : "Could not open the Canvas");
+    });
+
+    return () => {
+      cancelled = true;
+      cleanups.forEach((fn) => fn());
+    };
+  }, [problemId, attempt]);
+
+  /** Appends actions to the log as new events. */
+  const append = useCallback((actions: WorkAction[]) => {
+    const sync = syncRef.current;
+    if (!sync || actions.length === 0) return;
+    const last = eventsRef.current.at(-1)?.seq ?? 0;
+    const stamped = actions.map((a, i) => ({ ...a, seq: last + i + 1, t: Date.now() }));
+    // Keep exactly what will be stored, so a reload shows the same Work.
+    const added = decodeEvents(encodeEvents(stamped));
+    eventsRef.current = [...eventsRef.current, ...added];
+    setEvents(eventsRef.current);
+    sync.add(added).catch((err) => console.error("Error buffering Work:", err));
+  }, []);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  return { session, events, eventsRef, append, syncStatus, error, retry };
+}

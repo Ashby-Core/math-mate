@@ -30,6 +30,7 @@ const METHODS = [
   "delete",
   "single",
   "maybeSingle",
+  "range",
 ] as const;
 
 export function chain(result: QueryResult): Chain {
