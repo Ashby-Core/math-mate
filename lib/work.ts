@@ -256,3 +256,133 @@ export function rebaseUnsent(stored: WorkEvent[], unsent: WorkEvent[]): WorkEven
       return moved;
     });
 }
+
+/**
+ * Version of everything that decides what a Check's snapshot looks like. Bump it
+ * with any change to clustering, drawing (Problem, strokes, tags), the crop and
+ * tile rules or the image limits, so a stored (Session, seq, version) still
+ * names one exact image.
+ */
+export const RENDERER_VERSION = 1;
+
+export type Rect = { x: number; y: number; w: number; h: number };
+
+/** A group of nearby items in the Work that the Tutor can point to. */
+export type Region = { number: number; itemIds: number[]; bounds: Rect };
+
+// All in character heights, so clustering follows the size of the writing.
+/** How far apart two rows must be to stay separate. */
+const ROW_GAP = 0.3;
+/** Wider than `ROW_GAP`, so the spaced-out terms of one line stay together. */
+const TERM_GAP = 1;
+/** A Region taller than this (about two lines) is split into its rows. */
+const TALL = 2.5;
+
+/** Strokes flatter than this (dashes, dots) say nothing about writing size. */
+const FLAT = 6;
+const DEFAULT_CHARACTER_HEIGHT = 30;
+
+function strokeBounds(s: Stroke): Rect {
+  const xs = s.points.map((p) => p.x);
+  const ys = s.points.map((p) => p.y);
+  const pad = s.width / 2;
+  const x = Math.min(...xs) - pad;
+  const y = Math.min(...ys) - pad;
+  return { x, y, w: Math.max(...xs) + pad - x, h: Math.max(...ys) + pad - y };
+}
+
+export function unionRects(rects: Rect[]): Rect {
+  const x = Math.min(...rects.map((r) => r.x));
+  const y = Math.min(...rects.map((r) => r.y));
+  return {
+    x,
+    y,
+    w: Math.max(...rects.map((r) => r.x + r.w)) - x,
+    h: Math.max(...rects.map((r) => r.y + r.h)) - y,
+  };
+}
+
+type Item = { id: number; bounds: Rect; inkHeight: number; flat: boolean };
+
+function characterHeight(items: Item[]): number {
+  const heights = items
+    .filter((i) => !i.flat)
+    .map((i) => i.inkHeight)
+    .sort((a, b) => a - b);
+  return heights[Math.floor(heights.length / 2)] ?? DEFAULT_CHARACTER_HEIGHT;
+}
+
+/** Groups items whose bounds come within the gaps of each other (union-find). */
+function merge(items: Item[], height: number): Item[][] {
+  const parent = items.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const near = (a: Rect, b: Rect) =>
+    Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w) <= TERM_GAP * height &&
+    Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h) <= ROW_GAP * height;
+
+  items.forEach((a, i) => {
+    for (let j = i + 1; j < items.length; j++) {
+      if (near(a.bounds, items[j].bounds)) parent[find(i)] = find(j);
+    }
+  });
+  const groups = new Map<number, Item[]>();
+  items.forEach((item, i) => {
+    const root = find(i);
+    groups.set(root, [...(groups.get(root) ?? []), item]);
+  });
+  return [...groups.values()];
+}
+
+/** Cuts a group at every horizontal band that has no ink in it. */
+function rows(group: Item[]): Item[][] {
+  const out: Item[][] = [];
+  let bottom = -Infinity;
+  for (const item of [...group].sort((a, b) => a.bounds.y - b.bounds.y)) {
+    if (item.bounds.y > bottom) out.push([]);
+    out[out.length - 1].push(item);
+    bottom = Math.max(bottom, item.bounds.y + item.bounds.h);
+  }
+  // A rule drawn on its own belongs to the row above it.
+  return out.reduce<Item[][]>((kept, row) => {
+    if (kept.length && row.every((i) => i.flat)) kept[kept.length - 1].push(...row);
+    else kept.push(row);
+    return kept;
+  }, []);
+}
+
+/** Top to bottom, then left to right among Regions that sit side by side. */
+function readingOrder(regions: Omit<Region, "number">[]): Omit<Region, "number">[] {
+  const middle = (r: Rect) => r.y + r.h / 2;
+  const lines: Omit<Region, "number">[][] = [];
+  let bottom = -Infinity;
+  for (const region of [...regions].sort((a, b) => middle(a.bounds) - middle(b.bounds))) {
+    const end = region.bounds.y + region.bounds.h;
+    if (middle(region.bounds) > bottom) {
+      lines.push([]);
+      bottom = end;
+    }
+    // The shortest Region ends the line, so a tall sketch can't swallow the lines beside it.
+    bottom = Math.min(bottom, end);
+    lines[lines.length - 1].push(region);
+  }
+  return lines.flatMap((line) => line.sort((a, b) => a.bounds.x - b.bounds.x));
+}
+
+export function clusterRegions(strokes: Stroke[]): Region[] {
+  const items = strokes.map((s) => {
+    const bounds = strokeBounds(s);
+    const inkHeight = bounds.h - s.width;
+    return { id: s.id, bounds, inkHeight, flat: inkHeight < FLAT };
+  });
+  const height = characterHeight(items);
+  const groups = merge(items, height).flatMap((group) => {
+    if (unionRects(group.map((i) => i.bounds)).h <= TALL * height) return [group];
+    // A row can hold side-by-side columns that only connected through other rows.
+    return rows(group).flatMap((row) => merge(row, height));
+  });
+  const regions = groups.map((group) => ({
+    itemIds: group.map((i) => i.id).sort((a, b) => a - b),
+    bounds: unionRects(group.map((i) => i.bounds)),
+  }));
+  return readingOrder(regions).map((region, i) => ({ number: i + 1, ...region }));
+}

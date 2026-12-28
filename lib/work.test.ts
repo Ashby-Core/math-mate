@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import linearSample from "./fixtures/linearSample.json";
 import {
+  clusterRegions,
   decodeEvents,
   encodeEvents,
   highestContiguousSeq,
@@ -197,5 +199,130 @@ describe("rebaseUnsent", () => {
     // The erase took the shared stroke and this device's own, not the other's.
     expect(ids(replay(merged, 5))).toEqual([2, 3]);
     expect(rebased[2]).toMatchObject({ strokeIds: [4], undoes: 4 });
+  });
+});
+
+/** A stroke filling the box from (x, y), as one diagonal. */
+const mark = (id: number, x: number, y: number, w: number, h: number): Stroke => ({
+  id,
+  width: 2,
+  tool: "pen",
+  points: [point(x, y, 0), point(x + w, y + h, 0)],
+});
+
+/** A row of glyphs `size` tall, from (x, y), with ids counting up from `id`. */
+const row = (id: number, x: number, y: number, glyphs: number, size = 30): Stroke[] =>
+  Array.from({ length: glyphs }, (_, i) => mark(id + i, x + i * size, y, size * 0.6, size));
+
+const grouped = (strokes: Stroke[]) =>
+  clusterRegions(strokes).map((r) => [...r.itemIds].sort((a, b) => a - b));
+
+describe("clusterRegions", () => {
+  it("makes separate lines separate Regions", () => {
+    const strokes = [...row(1, 100, 100, 3), ...row(4, 100, 170, 3)];
+    expect(grouped(strokes)).toEqual([
+      [1, 2, 3],
+      [4, 5, 6],
+    ]);
+  });
+
+  it("numbers each Region and bounds its ink, pen width included", () => {
+    expect(clusterRegions(row(1, 100, 100, 2))).toEqual([
+      { number: 1, itemIds: [1, 2], bounds: { x: 99, y: 99, w: 50, h: 32 } },
+    ]);
+  });
+
+  it("scales the gap with the size of the writing", () => {
+    const pair = (size: number) => [
+      mark(1, 100, 100, size, size),
+      mark(2, 100, 100 + size + 14, size, size),
+    ];
+    expect(grouped(pair(80))).toEqual([[1, 2]]);
+    expect(grouped(pair(20))).toEqual([[1], [2]]);
+  });
+
+  it("does not let flat strokes such as minus signs shrink the gap", () => {
+    const minuses = [2, 3, 4, 5].map((id) => mark(id, 300 + id * 20, 115, 12, 0));
+    const strokes = [mark(1, 100, 100, 20, 40), ...minuses, mark(6, 100, 148, 20, 40)];
+    expect(grouped(strokes)).toContainEqual([1, 6]);
+  });
+
+  it("splits a cramped long multiplication into one Region per row", () => {
+    const strokes = [
+      ...row(1, 200, 100, 2), //   47
+      ...row(3, 170, 134, 3), // × 36
+      mark(6, 165, 167, 100, 0), // rule
+      ...row(7, 170, 170, 3), //  282
+      ...row(10, 140, 204, 4), // 1410
+      mark(14, 135, 237, 130, 0), // rule
+      ...row(15, 140, 240, 4), // 1692
+    ];
+    expect(grouped(strokes)).toEqual([
+      [1, 2],
+      [3, 4, 5, 6],
+      [7, 8, 9],
+      [10, 11, 12, 13, 14],
+      [15, 16, 17, 18],
+    ]);
+  });
+
+  it("keeps a stacked fraction together", () => {
+    const strokes = [
+      mark(1, 110, 100, 18, 30),
+      mark(2, 100, 135, 40, 0),
+      mark(3, 110, 140, 18, 30),
+    ];
+    expect(grouped(strokes)).toEqual([[1, 2, 3]]);
+  });
+
+  it("keeps side-by-side columns apart", () => {
+    const strokes = [...row(1, 100, 100, 3), ...row(4, 400, 100, 3)];
+    expect(grouped(strokes)).toEqual([
+      [1, 2, 3],
+      [4, 5, 6],
+    ]);
+  });
+
+  it("numbers in reading order, however the strokes were written", () => {
+    const strokes = [
+      ...row(1, 100, 300, 2), // bottom
+      ...row(3, 500, 110, 2), // top right, slightly lower than its neighbour
+      ...row(5, 100, 100, 2), // top left
+    ];
+    const expected = [
+      [5, 6],
+      [3, 4],
+      [1, 2],
+    ];
+    expect(grouped(strokes)).toEqual(expected);
+    expect(grouped([...strokes].reverse())).toEqual(expected);
+  });
+
+  it("reads lines top to bottom beside a tall sketch", () => {
+    const strokes = [
+      mark(1, 100, 100, 20, 30),
+      mark(2, 150, 260, 20, 30),
+      mark(3, 100, 330, 20, 30),
+      mark(4, 600, 90, 100, 300),
+    ];
+    expect(grouped(strokes)).toEqual([[1], [2], [4], [3]]);
+  });
+
+  it("finds the four lines of a prototype handwriting sample", () => {
+    const strokes: Stroke[] = (linearSample as [number, number[]][]).map(([id, flat]) => ({
+      id,
+      width: 2.5,
+      tool: "mouse",
+      points: Array.from({ length: flat.length / 2 }, (_, i) =>
+        point(flat[2 * i], flat[2 * i + 1], 0),
+      ),
+    }));
+    const range = (from: number, to: number) =>
+      strokes.map((s) => s.id).filter((id) => id >= from && id <= to);
+    expect(grouped(strokes)).toEqual([range(1, 16), range(17, 31), range(32, 39), range(40, 46)]);
+  });
+
+  it("has no Regions on a blank Canvas", () => {
+    expect(clusterRegions([])).toEqual([]);
   });
 });

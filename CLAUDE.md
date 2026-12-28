@@ -60,6 +60,7 @@ A dev-only route, `app/canvas/[problemId]/`, 404s in production. It shares `tuto
 - `lib/work.ts` — pure, shared by client and server: the append-only Work event log (`stroke_added` / `stroke_erased` / `cleared`, per-Session `seq`), its one compact encoder/decoder, `replay`, and undo expressed as new events.
 - `POST /api/canvas-sessions` creates or resumes the Session and returns the Problem and stored events. `POST /api/sessions/[id]/work` appends a batch; retries are deduped and the reply is the highest contiguous `seq` stored.
 - `work_event_batches` (migration 0007) is insert-and-select only under RLS. Reads return `null` on error, never `[]`.
+- `lib/work.ts` also clusters strokes into numbered Regions (`clusterRegions`), and `lib/snapshot.ts` plans a Check snapshot's crop and tiles; both are pure. `renderSnapshot.ts` draws the tiles with Region tags, previewed by the Canvas's "Show Regions" toggle. Bump `RENDERER_VERSION` with any change to clustering, drawing, crop/tile rules or `CHECK_IMAGE_LIMITS`.
 - `app/canvas/[problemId]/workSync.ts` buffers unsent events in IndexedDB until the server has them (renumbering them if the log was also written elsewhere; one tab per Problem holds the writer lock); `pointerGate.ts` is palm rejection and two-finger scrolling. Both are node-tested; the Canvas UI itself is checked by hand.
 
 ### Session persistence (two stores, on purpose)
