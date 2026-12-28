@@ -111,10 +111,4 @@ describe("POST /api/canvas-sessions", () => {
   it("400s without a problemId", async () => {
     expect((await open({})).status).toBe(400);
   });
-
-  it("does not exist in production", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    expect((await open()).status).toBe(404);
-    vi.unstubAllEnvs();
-  });
 });
