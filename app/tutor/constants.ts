@@ -20,6 +20,12 @@ export const JUDGE_MODEL = "claude-haiku-4-5";
 /** Vision model that judges a Check of the Student's Work. */
 export const CHECK_MODEL = "claude-sonnet-5-6";
 
+/**
+ * The largest image `CHECK_MODEL` reads without scaling it down: its longest
+ * side in pixels, and its size in 28px patches.
+ */
+export const CHECK_IMAGE_LIMITS = { maxEdge: 2576, maxTokens: 4784 };
+
 /** Text-only model that writes the Tutor's reply from a Check's judgment. */
 export const REPLY_MODEL = "claude-sonnet-5-6";
 

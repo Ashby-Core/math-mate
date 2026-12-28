@@ -1,4 +1,4 @@
-import type { Stroke } from "@/lib/work";
+import type { Rect, Region, Stroke } from "@/lib/work";
 
 // Draws the Canvas in its own units: a fixed width, so Work lands in the same
 // place on every screen, and as tall as it needs to be.
@@ -24,10 +24,18 @@ function wrap(ctx: CanvasRenderingContext2D, text: string): string[] {
   });
 }
 
+/** The space the printed Problem takes up. */
+export function problemBounds(ctx: CanvasRenderingContext2D, problem: string): Rect {
+  ctx.font = FONT;
+  const lines = wrap(ctx, problem);
+  const w = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  return { x: MARGIN, y: MARGIN, w, h: lines.length * LINE_HEIGHT + 16 };
+}
+
 /** Where the Problem ends and the blank Canvas begins. */
 export function problemBottom(ctx: CanvasRenderingContext2D, problem: string): number {
-  ctx.font = FONT;
-  return MARGIN + wrap(ctx, problem).length * LINE_HEIGHT + 16;
+  const { y, h } = problemBounds(ctx, problem);
+  return y + h;
 }
 
 export function drawProblem(ctx: CanvasRenderingContext2D, problem: string) {
@@ -54,4 +62,30 @@ export function drawStroke(
   if (rest.length === 0) ctx.lineTo(first.x + 0.1, first.y);
   for (const p of rest) ctx.lineTo(p.x, p.y);
   ctx.stroke();
+}
+
+const TAG_RADIUS = 9;
+
+/** Boxes each Region and tags it with its number. */
+export function drawRegions(ctx: CanvasRenderingContext2D, regions: Region[]) {
+  ctx.save();
+  ctx.strokeStyle = "#2563eb";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  regions.forEach(({ bounds: b }) => ctx.strokeRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8));
+  ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  // Tags go on last, so no other Region's box runs through a number.
+  regions.forEach(({ number, bounds: b }) => {
+    const x = Math.max(TAG_RADIUS, b.x - 4);
+    const y = Math.max(TAG_RADIUS, b.y - 4);
+    ctx.fillStyle = "#2563eb";
+    ctx.beginPath();
+    ctx.arc(x, y, TAG_RADIUS, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.fillText(String(number), x, y);
+  });
+  ctx.restore();
 }

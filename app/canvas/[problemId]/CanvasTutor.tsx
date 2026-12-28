@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/app/components/ui/button";
 import {
+  clusterRegions,
   replay,
   strokesAt,
   undoActions,
@@ -10,8 +11,9 @@ import {
   type Stroke,
   type StrokeTool,
 } from "@/lib/work";
-import { drawProblem, drawStroke, problemBottom, WIDTH } from "./draw";
+import { drawProblem, drawRegions, drawStroke, problemBottom, WIDTH } from "./draw";
 import { createPointerGate } from "./pointerGate";
+import { renderSnapshot } from "./renderSnapshot";
 import { useWorkLog } from "./useWorkLog";
 import type { SyncStatus } from "./workSync";
 
@@ -38,6 +40,7 @@ type InProgress = { erasing: boolean; erased: Set<number>; points: Point[]; tool
 export default function CanvasTutor({ problemId }: { problemId: string }) {
   const [tool, setTool] = useState<"pen" | "eraser">("pen");
   const [scale, setScale] = useState(1);
+  const [showRegions, setShowRegions] = useState(false);
 
   const surfaceRef = useRef<HTMLDivElement>(null);
   const tilesRef = useRef<(HTMLCanvasElement | null)[]>([]);
@@ -57,6 +60,15 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const problem = session?.problem.questionContent ?? "";
   const readOnly =
     session?.status !== "active" || syncStatus === "conflict" || syncStatus === "inactive";
+
+  const regions = useMemo(
+    () => (showRegions ? clusterRegions(strokes) : []),
+    [showRegions, strokes],
+  );
+  const snapshot = useMemo(
+    () => (showRegions ? renderSnapshot(events, events.at(-1)?.seq ?? 0, problem) : null),
+    [showRegions, events, problem],
+  );
 
   const tileCount = useMemo(() => {
     const measure = typeof document === "undefined" ? null : document.createElement("canvas");
@@ -96,8 +108,9 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
       if (current && !current.erasing) {
         drawStroke(ctx, { points: current.points, width: PEN_WIDTH });
       }
+      drawRegions(ctx, regions);
     });
-  }, [scale, problem, onTiles]);
+  }, [scale, problem, regions, onTiles]);
 
   useEffect(redraw, [redraw, strokes, tileCount]);
 
@@ -248,6 +261,14 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
         >
           Clear
         </Button>
+        <Button
+          size="sm"
+          variant={showRegions ? "default" : "outline"}
+          aria-pressed={showRegions}
+          onClick={() => setShowRegions((shown) => !shown)}
+        >
+          Show Regions
+        </Button>
         <span role="status" className="ml-auto text-xs text-gray-500">
           {session.status === "active" ? STATUS_TEXT[syncStatus] : "This Session is over."}
         </span>
@@ -276,6 +297,24 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
           />
         ))}
       </div>
+
+      {snapshot && (
+        <section aria-label="Snapshot preview" className="mt-4 space-y-3 text-xs text-gray-500">
+          <p>
+            Snapshot up to event {snapshot.seq}, renderer version {snapshot.rendererVersion},{" "}
+            {snapshot.regions.length} Regions
+          </p>
+          {snapshot.tiles.map((tile, i) => (
+            <figure key={i}>
+              <figcaption>
+                Tile {i + 1}: {tile.width}×{tile.height}
+              </figcaption>
+              {/* eslint-disable-next-line @next/next/no-img-element -- a data URL */}
+              <img src={tile.url} alt={`Snapshot tile ${i + 1}`} className="w-full border" />
+            </figure>
+          ))}
+        </section>
+      )}
     </main>
   );
 }
