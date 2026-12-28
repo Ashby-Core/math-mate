@@ -15,6 +15,24 @@ export const MISCONCEPTION_MODEL = "claude-haiku-4-5-20251001";
  */
 export const JUDGE_MODEL = "claude-haiku-4-5";
 
+// Canvas tutor models, separate from the chat tutor's above.
+
+/** Vision model that judges a Check of the Student's Work. */
+export const CHECK_MODEL = "claude-sonnet-5-6";
+
+/** Text-only model that writes the Tutor's reply from a Check's judgment. */
+export const REPLY_MODEL = "claude-sonnet-5-6";
+
+/** Haiku model that judges a Gap practice answer typed in a Thread. */
+export const CANVAS_JUDGE_MODEL = "claude-haiku-5-5";
+
+/**
+ * `output_config.effort` for the Check and reply calls. Always set explicitly,
+ * since the model's own default is higher. Low keeps a Check within a couple of
+ * seconds.
+ */
+export const CANVAS_EFFORT = "low";
+
 /**
  * Mastery below this value (and not `null`) marks a prerequisite topic as a
  * "gap" the tutor must probe before unlocking the problem. `null` mastery means

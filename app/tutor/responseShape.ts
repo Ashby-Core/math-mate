@@ -71,7 +71,9 @@ export type SessionResponse = TurnMeta & {
 
 function contentToString(content: Anthropic.MessageParam["content"]): string {
   if (typeof content === "string") return content;
-  return content
+  // Each message role types its content array differently; widen to filter it.
+  const blocks: Anthropic.ContentBlockParam[] = content;
+  return blocks
     .filter((b): b is Anthropic.TextBlockParam => b.type === "text")
     .map((b) => b.text)
     .join("");

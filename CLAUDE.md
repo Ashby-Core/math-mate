@@ -46,7 +46,8 @@ This is the core. No HTTP, no direct DB — the Anthropic and Supabase clients a
 - `systemPrompt.ts` — builds the Sonnet system prompt as three blocks: a byte-identical `STATIC_RULES` policy block marked `cache_control: ephemeral` (stable, cacheable prefix — keep all per-student/per-turn content out of it), then per-session context, then the per-turn instruction. Snapshot-tested.
 - `judge.ts` — a cheap Haiku structured-output classifier that decides, per turn, `isAttempt` and `correct`. Runs *before* the Sonnet reply so the phase can advance deterministically. Parse failure → `{isAttempt:false, correct:false}` (never advances on a flaky judge).
 - `conversation.ts` — ties it together: `handleTurn` = judge → advance state → side effects (misconception pipeline on wrong answers, mastery update on completion) → stream the Sonnet reply. **All state and side effects resolve before the stream is consumed;** the stream is only the user-facing text and never affects state.
-- `constants.ts` — models (`TUTOR_MODEL` Sonnet, `JUDGE_MODEL`/`MISCONCEPTION_MODEL` Haiku) and `GAP_THRESHOLD = 0.6`.
+- `constants.ts` — models (`TUTOR_MODEL` Sonnet, `JUDGE_MODEL`/`MISCONCEPTION_MODEL` Haiku) and `GAP_THRESHOLD = 0.6`; also the Canvas tutor's settings (`CHECK_MODEL`, `REPLY_MODEL`, `CANVAS_JUDGE_MODEL`, `CANVAS_EFFORT`).
+- `structuredCall.ts` — for Canvas tutor structured-output calls (the chat tutor doesn't use it): `createStructured` applies server-side refusal fallbacks, discards and retries once on `schema_enforcement_failed`, and returns a typed failure instead of parsing an unfinished response. Streaming calls spread `refusalFallbacks(model)` into `beta.messages`.
 
 ### HTTP layer — `app/api/sessions/`
 - `POST /api/sessions` (`route.ts`) — bootstrap or resume a per-problem session. Generates the greeting *before* inserting the row so a Claude failure leaves no orphan; handles the concurrent-create race by falling back to resume.
