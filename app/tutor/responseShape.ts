@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { Problem, StudentProfile } from "@/app/types";
+import type { EncodedEvent } from "@/lib/work";
 import { classifyTopic, resolvePrerequisites } from "./gaps";
 import { SESSION_SEED_MESSAGE } from "./conversation";
 import {
@@ -206,5 +207,20 @@ export function toSessionResponse(args: {
     sessionId,
     ...toTurnMeta({ state, profile, problem }),
     messages: toDisplayMessages(history),
+  };
+}
+
+/** What the Canvas tutor receives on open: the Problem (never its answer) and the stored Work. */
+export function toCanvasSessionResponse(args: {
+  sessionId: string;
+  status: SessionStatus;
+  problem: Problem;
+  events: EncodedEvent[];
+}) {
+  return {
+    sessionId: args.sessionId,
+    status: args.status,
+    problem: { id: args.problem.id, questionContent: args.problem.questionContent },
+    events: args.events,
   };
 }
