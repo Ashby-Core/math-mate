@@ -33,8 +33,8 @@ export function problemBounds(ctx: CanvasRenderingContext2D, problem: string): R
 
 /** Where the Problem ends and the blank Canvas begins. */
 export function problemBottom(ctx: CanvasRenderingContext2D, problem: string): number {
-  const { y, h } = problemBounds(ctx, problem);
-  return y + h;
+  const { y: top, h: height } = problemBounds(ctx, problem);
+  return top + height;
 }
 
 export function drawProblem(ctx: CanvasRenderingContext2D, problem: string) {

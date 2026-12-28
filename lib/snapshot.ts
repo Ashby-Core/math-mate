@@ -31,14 +31,14 @@ export function planSnapshot(
   { maxEdge, maxTokens, patch }: ImageLimits,
 ): Tile[] {
   const content = unionRects([problem, ...regions]);
-  const x = Math.max(0, Math.floor(content.x - MARGIN));
+  const left = Math.max(0, Math.floor(content.x - MARGIN));
   const top = Math.max(0, Math.floor(content.y - MARGIN));
   const right = Math.min(canvasWidth, Math.ceil(content.x + content.w + MARGIN));
   const bottom = Math.ceil(content.y + content.h + MARGIN);
-  const w = right - x;
+  const width = right - left;
 
-  const scale = Math.min(SCALE, maxEdge / w);
-  const patchesAcross = Math.ceil((w * scale) / patch);
+  const scale = Math.min(SCALE, maxEdge / width);
+  const patchesAcross = Math.ceil((width * scale) / patch);
   const patchesDown = Math.min(Math.floor(maxTokens / patchesAcross), Math.floor(maxEdge / patch));
   const tallest = Math.floor((patchesDown * patch) / scale);
 
@@ -47,21 +47,21 @@ export function planSnapshot(
     bottom: r.y + r.h,
   }));
   const tiles: Tile[] = [];
-  for (let y = top; y < bottom; ) {
-    let cut = Math.min(bottom, y + tallest);
+  for (let tileTop = top; tileTop < bottom; ) {
+    let cut = Math.min(bottom, tileTop + tallest);
     if (cut < bottom) {
       // Cutting through ink beats a sliver of a tile.
-      const lowest = y + tallest / 2;
+      const lowest = tileTop + tallest / 2;
       const straddled = () => blocks.find((b) => b.top > lowest && b.top < cut && cut < b.bottom);
       for (let block = straddled(); block; block = straddled()) cut = block.top;
     }
-    const h = cut - y;
+    const height = cut - tileTop;
     tiles.push({
-      rect: { x, y, w, h },
-      width: Math.floor(w * scale),
-      height: Math.floor(h * scale),
+      rect: { x: left, y: tileTop, w: width, h: height },
+      width: Math.floor(width * scale),
+      height: Math.floor(height * scale),
     });
-    y = cut;
+    tileTop = cut;
   }
   return tiles;
 }
