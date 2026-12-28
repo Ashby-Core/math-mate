@@ -10,9 +10,6 @@ import { isProblemUnlocked } from "@/app/tutor/problemLock";
 import { initTutoringState, type SessionStatus } from "@/app/tutor/stateMachine";
 import { toCanvasSessionResponse } from "@/app/tutor/responseShape";
 
-// POST /api/canvas-sessions: create or resume the Session behind the dev-only
-// Canvas tutor, returning the Problem and the stored Work to replay. It shares
-// `tutoring_sessions` rows with the chat tutor.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -67,6 +64,10 @@ async function resumeOrCreateSession(
   return winner ?? error(500, "Could not resume session");
 }
 
+/**
+ * Opens a Problem in the Canvas tutor: creates or resumes the Student's
+ * Session and returns the Problem with the stored Work to replay.
+ */
 export async function POST(req: NextRequest) {
   if (process.env.NODE_ENV === "production") return error(404, "Not found");
 

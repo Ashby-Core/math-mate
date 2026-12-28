@@ -12,9 +12,6 @@ import {
   type SeqRange,
 } from "@/lib/work";
 
-// POST /api/sessions/[id]/work: append a batch of Work events. Safe to retry:
-// events already stored are skipped, and the response reports the highest
-// `seq` up to which the server holds everything.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -121,6 +118,11 @@ async function appendOnce(
   return NextResponse.json({ highestSeq: highestContiguousSeq([...ranges, ...added]) });
 }
 
+/**
+ * Appends a batch of Work events to the student's session. Safe to retry: stored
+ * events are skipped, and the response reports the highest `seq` up to which the
+ * server holds everything.
+ */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: sessionId } = await params;
 
