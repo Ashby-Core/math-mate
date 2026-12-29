@@ -1,7 +1,7 @@
 import { CHECK_IMAGE_LIMITS } from "@/app/tutor/constants";
 import { planSnapshot } from "@/lib/snapshot";
 import { clusterRegions, RENDERER_VERSION, replay, type Region, type WorkEvent } from "@/lib/work";
-import { drawProblem, drawRegions, drawStroke, problemBounds, WIDTH } from "./draw";
+import { drawItem, drawProblem, drawRegions, problemBounds, WIDTH } from "./draw";
 
 export type Snapshot = {
   seq: number;
@@ -15,8 +15,8 @@ export type Snapshot = {
 export function renderSnapshot(events: WorkEvent[], uptoSeq: number, problem: string): Snapshot {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
-  const strokes = replay(events, uptoSeq);
-  const regions = clusterRegions(strokes);
+  const work = replay(events, uptoSeq);
+  const regions = clusterRegions(work);
   const plan = planSnapshot(
     problemBounds(ctx, problem),
     regions.map((r) => r.bounds),
@@ -33,7 +33,7 @@ export function renderSnapshot(events: WorkEvent[], uptoSeq: number, problem: st
     const k = width / rect.w;
     ctx.setTransform(k, 0, 0, k, -rect.x * k, -rect.y * k);
     drawProblem(ctx, problem);
-    strokes.forEach((s) => drawStroke(ctx, s));
+    work.forEach((item) => drawItem(ctx, item));
     drawRegions(ctx, regions);
     return { url: canvas.toDataURL("image/png"), width, height };
   });

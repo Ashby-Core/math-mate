@@ -1,23 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { Button } from "@/app/components/ui/button";
 import type { CheckIntent } from "@/app/tutor/check";
 import {
   clusterRegions,
+  itemBounds,
+  itemsAt,
+  nextItemId,
   isResolved,
   replay,
-  strokeBounds,
-  strokesAt,
   undoActions,
   unionRects,
   type Point,
-  type Stroke,
   type StrokeTool,
+  type WorkItem,
 } from "@/lib/work";
 import AnnotationNotes from "./AnnotationNotes";
 import {
   drawHighlight,
+  drawItem,
   drawProblem,
   drawRegions,
   drawStroke,
@@ -27,9 +30,13 @@ import {
 import ListedNotes from "./ListedNotes";
 import { createPointerGate } from "./pointerGate";
 import { renderSnapshot } from "./renderSnapshot";
+import { placeTypedMath } from "./typedMath";
 import { useTutor } from "./useTutor";
 import { useWorkLog } from "./useWorkLog";
 import type { SyncStatus } from "./workSync";
+
+/** MathLive only runs in a browser, so it is left out of the server build. */
+const TypedMathComposer = dynamic(() => import("./TypedMathComposer"), { ssr: false });
 
 const PEN_WIDTH = 2.5;
 const ERASER_RADIUS = 12;
@@ -39,6 +46,10 @@ const TILE_HEIGHT = 600;
 const ROOM_BELOW = 700;
 /** The pointer event `buttons` bit for a stylus's eraser end. */
 const ERASER_BUTTON = 32;
+
+const TOOL_LABELS = { pen: "Pen", eraser: "Eraser", math: "Type math" };
+type Tool = keyof typeof TOOL_LABELS;
+const CURSORS: Record<Tool, string> = { pen: "crosshair", eraser: "cell", math: "text" };
 
 const STATUS_TEXT: Record<SyncStatus, string> = {
   saved: "Saved",
@@ -52,7 +63,9 @@ const STATUS_TEXT: Record<SyncStatus, string> = {
 type InProgress = { erasing: boolean; erased: Set<number>; points: Point[]; tool: StrokeTool };
 
 export default function CanvasTutor({ problemId }: { problemId: string }) {
-  const [tool, setTool] = useState<"pen" | "eraser">("pen");
+  const [tool, setTool] = useState<Tool>("pen");
+  /** The spot an expression is being typed for, in Canvas units. */
+  const [typingAt, setTypingAt] = useState<{ x: number; y: number } | null>(null);
   const [scale, setScale] = useState(1);
   const [showRegions, setShowRegions] = useState(false);
 
@@ -61,7 +74,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const drawingRef = useRef<InProgress | null>(null);
   const gateRef = useRef(createPointerGate());
   const panRef = useRef(new Map<number, number>());
-  const strokesRef = useRef<Stroke[]>([]);
+  const workRef = useRef<WorkItem[]>([]);
   const commitRef = useRef(() => {});
 
   const { session, events, eventsRef, append, saveAll, syncStatus, error, retry } = useWorkLog(
@@ -69,8 +82,8 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     () => commitRef.current(),
   );
 
-  const strokes = useMemo(() => replay(events), [events]);
-  strokesRef.current = strokes;
+  const work = useMemo(() => replay(events), [events]);
+  workRef.current = work;
   const problem = session?.problem.questionContent ?? "";
   const readOnly =
     session?.status !== "active" || syncStatus === "conflict" || syncStatus === "inactive";
@@ -98,18 +111,18 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
         .map((note, index) => ({ ...note, number: index + 1 })),
     [annotations],
   );
-  // Each note with the box around whatever is left of the strokes it points at.
+  // Each note with the box around whatever is left of the Work it points at.
   const anchored = useMemo(
     () =>
       numbered.flatMap((note) => {
-        const remaining = strokes.filter((stroke) => note.anchoredItemIds.includes(stroke.id));
+        const remaining = work.filter((item) => note.anchoredItemIds.includes(item.id));
         if (!remaining.length) return [];
-        return [{ ...note, bounds: unionRects(remaining.map(strokeBounds)) }];
+        return [{ ...note, bounds: unionRects(remaining.map(itemBounds)) }];
       }),
-    [numbered, strokes],
+    [numbered, work],
   );
   const resolved = numbered
-    .filter((note) => isResolved(note.anchoredItemIds, strokes))
+    .filter((note) => isResolved(note.anchoredItemIds, work))
     .map((note) => ({ ...note, title: `Note ${note.number} (resolved)` }));
   const unanchored = annotations
     .filter((note) => note.anchoredItemIds.length === 0)
@@ -123,8 +136,8 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   );
 
   const regions = useMemo(
-    () => (showRegions ? clusterRegions(strokes) : []),
-    [showRegions, strokes],
+    () => (showRegions ? clusterRegions(work) : []),
+    [showRegions, work],
   );
   const snapshot = useMemo(
     () => (showRegions ? renderSnapshot(events, events.at(-1)?.seq ?? 0, problem) : null),
@@ -134,12 +147,9 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const tileCount = useMemo(() => {
     const measure = typeof document === "undefined" ? null : document.createElement("canvas");
     const top = measure ? problemBottom(measure.getContext("2d")!, problem) : 0;
-    const inkBottom = strokes.reduce(
-      (low, s) => s.points.reduce((m, p) => Math.max(m, p.y), low),
-      top,
-    );
+    const inkBottom = work.map(itemBounds).reduce((low, b) => Math.max(low, b.y + b.h), top);
     return Math.ceil((inkBottom + ROOM_BELOW) / TILE_HEIGHT);
-  }, [strokes, problem]);
+  }, [work, problem]);
 
   /** Runs `draw` on every tile, in Canvas units. */
   const onTiles = useCallback((draw: (ctx: CanvasRenderingContext2D) => void) => {
@@ -163,13 +173,11 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     const current = drawingRef.current;
     onTiles((ctx) => {
       drawProblem(ctx, problem);
-      strokesRef.current.forEach((stroke) => {
-        if (highlighted.has(stroke.id) && !current?.erased.has(stroke.id)) {
-          drawHighlight(ctx, stroke);
-        }
+      workRef.current.forEach((item) => {
+        if (highlighted.has(item.id) && !current?.erased.has(item.id)) drawHighlight(ctx, item);
       });
-      strokesRef.current.forEach((s) => {
-        if (!current?.erased.has(s.id)) drawStroke(ctx, s);
+      workRef.current.forEach((item) => {
+        if (!current?.erased.has(item.id)) drawItem(ctx, item);
       });
       if (current && !current.erasing) {
         drawStroke(ctx, { points: current.points, width: PEN_WIDTH });
@@ -178,7 +186,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     });
   }, [scale, problem, regions, highlighted, onTiles]);
 
-  useEffect(redraw, [redraw, strokes, tileCount]);
+  useEffect(redraw, [redraw, work, tileCount]);
 
   const loaded = session !== null;
   useEffect(() => {
@@ -202,8 +210,8 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
 
   /** Hides what the eraser touches; the whole swipe is logged as one erase. */
   function eraseAt(swipe: InProgress, at: Point) {
-    const left = strokesRef.current.filter((s) => !swipe.erased.has(s.id));
-    const hit = strokesAt(left, at, ERASER_RADIUS);
+    const left = workRef.current.filter((item) => !swipe.erased.has(item.id));
+    const hit = itemsAt(left, at, ERASER_RADIUS);
     if (!hit.length) return;
     hit.forEach((id) => swipe.erased.add(id));
     redraw();
@@ -219,14 +227,19 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
       if (strokeIds.length) append([{ kind: "stroke_erased", strokeIds }]);
       return;
     }
-    const lastId = eventsRef.current.reduce(
-      (max, e) => (e.kind === "stroke_added" ? Math.max(max, e.stroke.id) : max),
-      0,
-    );
     const { points, tool } = current;
-    append([{ kind: "stroke_added", stroke: { id: lastId + 1, points, width: PEN_WIDTH, tool } }]);
+    const id = nextItemId(eventsRef.current);
+    append([{ kind: "stroke_added", stroke: { id, points, width: PEN_WIDTH, tool } }]);
   }
   commitRef.current = commit;
+
+  function placeTyped(latex: string): boolean {
+    const placed = typingAt && placeTypedMath(latex, typingAt, WIDTH);
+    if (!placed) return false;
+    append([{ kind: "typed_added", item: { id: nextItemId(eventsRef.current), ...placed } }]);
+    setTypingAt(null);
+    return true;
+  }
 
   /** Asks for a Check of the Work, including a stroke not yet lifted. */
   function ask(intent: CheckIntent) {
@@ -252,6 +265,8 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
 
     const erasing = tool === "eraser" || (e.buttons & ERASER_BUTTON) !== 0;
     const point = toPoint(e.nativeEvent);
+    // Clicking again while typing moves the expression, keeping what was typed.
+    if (tool === "math" && !erasing) return setTypingAt({ x: point.x, y: point.y });
     drawingRef.current = { erasing, erased: new Set(), points: [point], tool: kind };
     if (erasing) eraseAt(drawingRef.current, point);
   }
@@ -314,16 +329,19 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   return (
     <main className="mx-auto max-w-[880px] px-2 pb-8">
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-gray-50 py-2">
-        {(["pen", "eraser"] as const).map((t) => (
+        {(Object.keys(TOOL_LABELS) as Tool[]).map((t) => (
           <Button
             key={t}
             size="sm"
             variant={tool === t ? "default" : "outline"}
             aria-pressed={tool === t}
             disabled={readOnly}
-            onClick={() => setTool(t)}
+            onClick={() => {
+              setTool(t);
+              setTypingAt(null);
+            }}
           >
-            {t === "pen" ? "Pen" : "Eraser"}
+            {TOOL_LABELS[t]}
           </Button>
         ))}
         <Button
@@ -337,7 +355,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={readOnly || strokes.length === 0}
+          disabled={readOnly || work.length === 0}
           onClick={() => append([{ kind: "cleared" }])}
         >
           Clear
@@ -350,13 +368,13 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
         >
           Show Regions
         </Button>
-        <Button size="sm" disabled={readOnly || checking} onClick={() => ask("verify")}>
+        <Button size="sm" disabled={readOnly || checking || typingAt !== null} onClick={() => ask("verify")}>
           Check my work
         </Button>
         <Button
           size="sm"
           variant="secondary"
-          disabled={readOnly || checking}
+          disabled={readOnly || checking || typingAt !== null}
           onClick={() => ask("stuck")}
         >
           I&apos;m stuck
@@ -397,11 +415,19 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
           onOpen={setOpenId}
           controls={threadControls}
         />
+        {typingAt && !readOnly && (
+          <TypedMathComposer
+            left={typingAt.x * scale}
+            top={typingAt.y * scale + 24}
+            onPlace={placeTyped}
+            onCancel={() => setTypingAt(null)}
+          />
+        )}
         <div
           ref={surfaceRef}
           aria-label="Canvas"
           className="touch-none select-none overflow-hidden rounded border bg-white shadow-sm [-webkit-touch-callout:none]"
-          style={{ cursor: tool === "eraser" ? "cell" : "crosshair" }}
+          style={{ cursor: CURSORS[tool] }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerEnd}

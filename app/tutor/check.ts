@@ -105,7 +105,7 @@ function judgingBlocks(profile: StudentProfile, problem: Problem): string[] {
     return `- ${topic.topicId}: ${topic.name ?? "Unknown topic"}.${misconceptions}`;
   });
   return [
-    `Your task now is to judge a snapshot of the Work, not to reply. The printed Problem is in gray at the top; the Student's handwriting is black, and strokes over the Problem are their Markup of it. Each blue numbered tag marks a Region: a dashed blue box around nearby strokes. Refer to the Work only by Region number. A tall snapshot is split into several images, top to bottom.
+    `Your task now is to judge a snapshot of the Work, not to reply. The printed Problem is in gray at the top; the Student's Work, handwritten or typed, is black, and strokes over the Problem are their Markup of it. Each blue numbered tag marks a Region: a dashed blue box around nearby strokes. Refer to the Work only by Region number. A tall snapshot is split into several images, top to bottom.
 
 Transcribe faithfully, without silently correcting anything. If what you need to judge can't be read, the verdict is "unreadable". A Markup that misreads what is given or asked is a mistake. Otherwise the verdict is "mistake" if any step is wrong, "on_track" if the Work is right so far, and "incomplete" if it is right but stops short or there is none.`,
     `## Problem
