@@ -10,6 +10,7 @@ import {
   incrementWeakness,
   insertWeakness,
 } from "@/app/queries/weaknesses";
+import { RENDERER_VERSION } from "@/lib/work";
 import { UNREADABLE_MESSAGE, handleCheck, type CheckJudgment } from "./check";
 
 vi.mock("@/app/queries/annotations", () => ({
@@ -183,7 +184,7 @@ describe("handleCheck — persistence", () => {
       sessionId: "s1",
       studentId: "u1",
       seq: 7,
-      rendererVersion: 1,
+      rendererVersion: RENDERER_VERSION,
       intent: "stuck",
       judgment: judgment(),
       model: "claude-sonnet-5-6",
