@@ -59,6 +59,15 @@ export const GAP_THRESHOLD = 0.6;
 export const WEAKNESS_MATCH_CRITERION =
   "the same underlying conceptual error, even if worded differently, not just the same general topic";
 
+/** What a Student can ask a Check for. */
+export const CHECK_INTENTS = ["verify", "stuck"] as const;
+
+/** Most images one Check may send; enough for a very long Canvas. */
+export const MAX_SNAPSHOT_TILES = 20;
+
+/** The Messages API's per-image limit, in base64 characters. */
+export const MAX_TILE_CHARS = 5_000_000;
+
 /** Ceiling on a Check's judgment, thinking included; a cost guard. */
 export const CHECK_MAX_TOKENS = 8000;
 

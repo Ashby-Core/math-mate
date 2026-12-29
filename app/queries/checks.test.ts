@@ -46,15 +46,15 @@ describe("uploadSnapshot", () => {
 
   it("uploads each tile under the folder", async () => {
     const { client, upload } = storage(null);
-    expect(await uploadSnapshot(client, "u1/s1/c1", ["AAAA", "BBBB"])).toBe("u1/s1/c1");
+    expect(await uploadSnapshot(client, "u1/s1/c1", ["AAAA", "BBBB"])).toBe(true);
     expect(upload.mock.calls.map((c) => (c as unknown[])[0])).toEqual([
       "u1/s1/c1/0.png",
       "u1/s1/c1/1.png",
     ]);
   });
 
-  it("returns null when a tile fails", async () => {
+  it("returns false when a tile fails", async () => {
     const { client } = storage({ message: "boom" });
-    expect(await uploadSnapshot(client, "u1/s1/c1", ["AAAA"])).toBeNull();
+    expect(await uploadSnapshot(client, "u1/s1/c1", ["AAAA"])).toBe(false);
   });
 });

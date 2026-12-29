@@ -15,8 +15,8 @@ export type NewCheck = {
   judgment: CheckJudgment;
   model: string;
   usage: unknown;
-  snapshotPath: string | null;
-  snapshotExpiresAt: string | null;
+  snapshotPath: string;
+  snapshotExpiresAt: string;
 };
 
 export async function insertCheck(supabase: SupabaseClient, check: NewCheck): Promise<boolean> {
@@ -43,25 +43,25 @@ export async function insertCheck(supabase: SupabaseClient, check: NewCheck): Pr
 
 /**
  * Stores a Check's snapshot tiles (base64 PNGs) under `folder`, which starts
- * with the Student's id. Returns the folder, or null if any tile failed.
+ * with the Student's id. False if any tile failed, though others may be stored.
  */
 export async function uploadSnapshot(
   supabase: SupabaseClient,
   folder: string,
   tiles: string[],
-): Promise<string | null> {
+): Promise<boolean> {
   const bucket = supabase.storage.from(SNAPSHOT_BUCKET);
   const results = await Promise.all(
-    tiles.map((tile, i) =>
-      bucket.upload(`${folder}/${i}.png`, Buffer.from(tile, "base64"), {
+    tiles.map((tile, index) =>
+      bucket.upload(`${folder}/${index}.png`, Buffer.from(tile, "base64"), {
         contentType: "image/png",
       }),
     ),
   );
-  const error = results.find((r) => r.error)?.error;
+  const error = results.find((result) => result.error)?.error;
   if (error) {
     console.error("Error uploading snapshot:", error.message);
-    return null;
+    return false;
   }
-  return folder;
+  return true;
 }

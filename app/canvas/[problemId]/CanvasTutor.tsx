@@ -6,6 +6,7 @@ import type { CheckIntent } from "@/app/tutor/check";
 import {
   clusterRegions,
   replay,
+  strokeBounds,
   strokesAt,
   undoActions,
   unionRects,
@@ -82,12 +83,9 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const anchored = useMemo(
     () =>
       annotations.flatMap((note) => {
-        const left = strokes.filter((s) => note.anchoredItemIds.includes(s.id));
-        if (!left.length) return [];
-        const bounds = unionRects(
-          left.flatMap((s) => s.points.map((p) => ({ x: p.x, y: p.y, w: 0, h: 0 }))),
-        );
-        return [{ ...note, bounds }];
+        const remaining = strokes.filter((stroke) => note.anchoredItemIds.includes(stroke.id));
+        if (!remaining.length) return [];
+        return [{ ...note, bounds: unionRects(remaining.map(strokeBounds)) }];
       }),
     [annotations, strokes],
   );
@@ -138,8 +136,10 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     const current = drawingRef.current;
     onTiles((ctx) => {
       drawProblem(ctx, problem);
-      strokesRef.current.forEach((s) => {
-        if (highlighted.has(s.id) && !current?.erased.has(s.id)) drawHighlight(ctx, s);
+      strokesRef.current.forEach((stroke) => {
+        if (highlighted.has(stroke.id) && !current?.erased.has(stroke.id)) {
+          drawHighlight(ctx, stroke);
+        }
       });
       strokesRef.current.forEach((s) => {
         if (!current?.erased.has(s.id)) drawStroke(ctx, s);
@@ -336,10 +336,10 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
 
       <h1 className="sr-only">{problem}</h1>
       <div aria-live="polite" className="mb-2 space-y-2 text-sm text-gray-800">
-        {[greeting, ...unanchored.map((n) => n.note), message].map(
-          (text, i) =>
+        {[greeting, ...unanchored.map((note) => note.note), message].map(
+          (text, index) =>
             text && (
-              <p key={i} className="rounded border border-amber-300 bg-amber-50 p-2">
+              <p key={index} className="rounded border border-amber-300 bg-amber-50 p-2">
                 {text}
               </p>
             ),

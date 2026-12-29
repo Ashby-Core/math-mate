@@ -12,6 +12,7 @@ import { RENDERER_VERSION, type Region } from "@/lib/work";
 import { canvasSystem } from "./canvasPrompt";
 import {
   CANVAS_EFFORT,
+  CHECK_INTENTS,
   CHECK_MAX_TOKENS,
   CHECK_MODEL,
   SNAPSHOT_RETENTION_DAYS,
@@ -23,7 +24,7 @@ import { createStructured } from "./structuredCall";
 // A Check: one vision judgment of the Student's Work, all state settled, then a
 // text-only reply streamed from that judgment.
 
-export type CheckIntent = "verify" | "stuck";
+export type CheckIntent = (typeof CHECK_INTENTS)[number];
 
 const VERDICTS = ["on_track", "mistake", "incomplete", "unreadable"] as const;
 
@@ -41,25 +42,25 @@ export type CheckJudgment = {
 
 export const UNREADABLE_MESSAGE = "I couldn't read that, try again.";
 
-const text = { type: "string" };
-const textOrNull = { anyOf: [{ type: "string" }, { type: "null" }] };
-const refs = { type: "array", items: text };
+const stringSchema = { type: "string" };
+const nullableStringSchema = { anyOf: [{ type: "string" }, { type: "null" }] };
+const refListSchema = { type: "array", items: stringSchema };
 
-const object = (properties: Record<string, unknown>) => ({
+const objectSchema = (properties: Record<string, unknown>) => ({
   type: "object",
   properties,
   required: Object.keys(properties),
   additionalProperties: false,
 });
 
-const CHECK_SCHEMA = object({
+const CHECK_SCHEMA = objectSchema({
   transcription: {
     type: "array",
     description: "One entry per Region, in order.",
-    items: object({
-      ref: { ...text, description: 'The Region number, e.g. "2".' },
+    items: objectSchema({
+      ref: { ...stringSchema, description: 'The Region number, e.g. "2".' },
       reads: {
-        ...text,
+        ...stringSchema,
         description: 'What is written there, mistakes included, as plain math text. "[unreadable]" if it can\'t be read.',
       },
       isMarkup: {
@@ -69,33 +70,37 @@ const CHECK_SCHEMA = object({
     }),
   },
   understanding: {
-    ...textOrNull,
+    ...nullableStringSchema,
     description: "What any Markup suggests the Student thinks is given and asked. Null without Markup.",
   },
   verdict: { type: "string", enum: [...VERDICTS] },
-  mistakeRefs: { ...refs, description: "Regions holding the first mistake. Empty unless the verdict is mistake." },
-  mistakeExplanation: { ...textOrNull, description: "Internal: exactly what went wrong. Null without a mistake." },
-  annotationRef: { ...textOrNull, description: "The Region your note should point at. Null only if there are none." },
-  linkedTopicId: { ...textOrNull, description: "The id of the listed Topic the mistake traces to, else null." },
-  misconception: { ...textOrNull, description: "Internal: the wrong belief behind the mistake, else null." },
+  mistakeRefs: { ...refListSchema, description: "Regions holding the first mistake. Empty unless the verdict is mistake." },
+  mistakeExplanation: { ...nullableStringSchema, description: "Internal: exactly what went wrong. Null without a mistake." },
+  annotationRef: { ...nullableStringSchema, description: "The Region your note should point at. Null only if there are none." },
+  linkedTopicId: { ...nullableStringSchema, description: "The id of the listed Topic the mistake traces to, else null." },
+  misconception: { ...nullableStringSchema, description: "Internal: the wrong belief behind the mistake, else null." },
   finalAnswerRead: {
-    ...textOrNull,
+    ...nullableStringSchema,
     description: "The final answer as written in the Work, if there is one. Null otherwise.",
   },
 });
 
-const INTENTS: Record<CheckIntent, string> = {
-  verify:
-    'The Student asked "Check my work": judge whether they are on track and, if there is a mistake, find the first one.',
-  stuck:
-    'The Student said "I\'m stuck": find where they stopped, so they can be asked one guiding question about their next step.',
+const INTENTS: Record<CheckIntent, { asked: string; task: string }> = {
+  verify: {
+    asked: "Check my work",
+    task: "judge whether they are on track and, if there is a mistake, find the first one.",
+  },
+  stuck: {
+    asked: "I'm stuck",
+    task: "find where they stopped, so they can be asked one guiding question about their next step.",
+  },
 };
 
 function judgingBlocks(profile: StudentProfile, problem: Problem): string[] {
-  const topics = resolvePrerequisites(profile, problem).map((t) => {
-    const known = profile.weaknesses[t.topicId]?.items ?? [];
+  const topics = resolvePrerequisites(profile, problem).map((topic) => {
+    const known = profile.weaknesses[topic.topicId]?.items ?? [];
     const misconceptions = known.length ? ` Known misconceptions: ${known.join("; ")}` : "";
-    return `- ${t.topicId}: ${t.name ?? "Unknown topic"}.${misconceptions}`;
+    return `- ${topic.topicId}: ${topic.name ?? "Unknown topic"}.${misconceptions}`;
   });
   return [
     `Your task now is to judge a snapshot of the Work, not to reply. The printed Problem is in gray at the top; the Student's handwriting is black, and strokes over the Problem are their Markup of it. Each blue numbered tag marks a Region: a dashed blue box around nearby strokes. Refer to the Work only by Region number. A tall snapshot is split into several images, top to bottom.
@@ -113,29 +118,32 @@ ${topics.join("\n") || "- (none)"}`,
   ];
 }
 
-const stringOrNull = (v: unknown) => v === null || typeof v === "string";
-const strings = (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === "string");
+const stringOrNull = (value: unknown) => value === null || typeof value === "string";
+const strings = (value: unknown) =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /** The judgment, or null if the model's output doesn't have its shape. */
 function parseJudgment(value: unknown, problem: Problem): CheckJudgment | null {
-  const j = value as CheckJudgment | null;
+  const judgment = value as CheckJudgment | null;
   const ok =
-    !!j &&
-    VERDICTS.includes(j.verdict) &&
-    Array.isArray(j.transcription) &&
-    j.transcription.every((t) => typeof t?.ref === "string" && typeof t.reads === "string") &&
-    strings(j.mistakeRefs) &&
+    !!judgment &&
+    VERDICTS.includes(judgment.verdict) &&
+    Array.isArray(judgment.transcription) &&
+    judgment.transcription.every(
+      (entry) => typeof entry?.ref === "string" && typeof entry.reads === "string",
+    ) &&
+    strings(judgment.mistakeRefs) &&
     [
-      j.understanding,
-      j.mistakeExplanation,
-      j.annotationRef,
-      j.linkedTopicId,
-      j.misconception,
-      j.finalAnswerRead,
+      judgment.understanding,
+      judgment.mistakeExplanation,
+      judgment.annotationRef,
+      judgment.linkedTopicId,
+      judgment.misconception,
+      judgment.finalAnswerRead,
     ].every(stringOrNull);
   if (!ok) return null;
-  const linked = problem.tops.find((id) => id === j.linkedTopicId);
-  return { ...j, linkedTopicId: linked ?? null };
+  const linked = problem.tops.find((id) => id === judgment.linkedTopicId);
+  return { ...judgment, linkedTopicId: linked ?? null };
 }
 
 /**
@@ -146,20 +154,20 @@ function parseJudgment(value: unknown, problem: Problem): CheckJudgment | null {
 function anchorFor(judgment: CheckJudgment, regions: Region[]): number[] {
   const named = (ref: string | null) => {
     const number = Number(ref?.match(/\d+/)?.[0]);
-    return regions.filter((r) => r.number === number);
+    return regions.filter((region) => region.number === number);
   };
   let anchored = named(judgment.annotationRef);
   if (!anchored.length) anchored = judgment.mistakeRefs.flatMap(named);
   if (!anchored.length) anchored = regions.slice(-1);
-  return [...new Set(anchored.flatMap((r) => r.itemIds))].sort((a, b) => a - b);
+  return [...new Set(anchored.flatMap((region) => region.itemIds))].sort((a, b) => a - b);
 }
 
 /** Notes already on the Canvas, by the Regions their strokes are in now. */
 function describeNotes(notes: Annotation[], regions: Region[]): string {
   const lines = notes.flatMap((note) => {
     const numbers = regions
-      .filter((r) => r.itemIds.some((id) => note.anchoredItemIds.includes(id)))
-      .map((r) => r.number);
+      .filter((region) => region.itemIds.some((id) => note.anchoredItemIds.includes(id)))
+      .map((region) => region.number);
     const erased = note.anchoredItemIds.length > 0 && numbers.length === 0;
     if (erased) return [];
     const where = numbers.length ? `Region ${numbers.join(", ")}` : "the Problem";
@@ -174,7 +182,10 @@ function replyContent(
   judgment: CheckJudgment,
 ): string {
   const work = judgment.transcription
-    .map((t) => `- Region ${t.ref}${t.isMarkup ? " (Markup on the Problem)" : ""}: ${t.reads}`)
+    .map(
+      (entry) =>
+        `- Region ${entry.ref}${entry.isMarkup ? " (Markup on the Problem)" : ""}: ${entry.reads}`,
+    )
     .join("\n");
   return `Problem: ${problem.questionContent}
 
@@ -182,7 +193,7 @@ The Student's Work:
 ${work || "(nothing written yet)"}
 
 What their Markup suggests: ${judgment.understanding ?? "(no Markup)"}
-The Student asked: ${intent === "stuck" ? "I'm stuck" : "Check my work"}
+The Student asked: ${INTENTS[intent].asked}
 Verdict: ${judgment.verdict}
 Your note points at Region: ${judgment.annotationRef ?? "(none)"}
 What went wrong (private, never repeat it or the fix): ${judgment.mistakeExplanation ?? "(nothing)"}
@@ -192,7 +203,7 @@ Write the note.`;
 
 const NOTE_INSTRUCTION = `Write the note that will be pinned beside one spot in the Student's Work. For "mistake", ask a question about that spot that helps them see the slip. For "on_track", say so briefly and name what they did well. For "incomplete", ask what they would do next. If they are stuck, ask one guiding question from where they stopped.`;
 
-async function* just(message: string) {
+async function* onlyMessage(message: string) {
   yield message;
 }
 
@@ -222,7 +233,7 @@ async function judge(
   },
 ) {
   const { profile, problem, intent, regions, tiles, notes } = input;
-  const valid = regions.map((r) => r.number).join(", ") || "(none, nothing is written)";
+  const valid = regions.map((region) => region.number).join(", ") || "(none, nothing is written)";
   const result = await createStructured(anthropic, {
     model: CHECK_MODEL,
     max_tokens: CHECK_MAX_TOKENS,
@@ -242,7 +253,7 @@ async function judge(
           })),
           {
             type: "text" as const,
-            text: `${INTENTS[intent]}\n\nValid Regions: ${valid}.${describeNotes(notes, regions)}`,
+            text: `The Student asked "${INTENTS[intent].asked}": ${INTENTS[intent].task}\n\nValid Regions: ${valid}.${describeNotes(notes, regions)}`,
           },
         ],
       },
@@ -255,7 +266,7 @@ async function judge(
 
 export type CheckResult = {
   /** The Annotation written, or null if this Check produced none. */
-  annotation: { id: string; anchoredItemIds: number[] } | null;
+  annotation: Pick<Annotation, "id" | "anchoredItemIds"> | null;
   /** The Tutor's words. Consuming it changes no state beyond saving the note. */
   reply: AsyncIterable<string>;
 };
@@ -284,15 +295,11 @@ export async function handleCheck(
 
   const notes = await getAnnotations(supabase, sessionId);
   const judged = await judge(anthropic, { ...input, notes: notes ?? [] });
-  if (!judged) return { annotation: null, reply: just(UNREADABLE_MESSAGE) };
+  if (!judged) return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE) };
   const { judgment, message } = judged;
 
   const checkId = crypto.randomUUID();
-  const snapshotPath = await uploadSnapshot(
-    supabase,
-    `${studentId}/${sessionId}/${checkId}`,
-    tiles,
-  );
+  const snapshotPath = `${studentId}/${sessionId}/${checkId}`;
   const expiresAt = new Date(Date.now() + SNAPSHOT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
   const saved = await insertCheck(supabase, {
     id: checkId,
@@ -305,12 +312,14 @@ export async function handleCheck(
     model: message.model,
     usage: message.usage,
     snapshotPath,
-    snapshotExpiresAt: snapshotPath ? expiresAt.toISOString() : null,
+    snapshotExpiresAt: expiresAt.toISOString(),
   });
   if (!saved) throw new Error("Could not save the Check");
+  // After the row, so no image is ever stored without one to expire it.
+  await uploadSnapshot(supabase, snapshotPath, tiles);
 
   if (judgment.verdict === "unreadable") {
-    return { annotation: null, reply: just(UNREADABLE_MESSAGE) };
+    return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE) };
   }
 
   const anchoredItemIds = anchorFor(judgment, regions);

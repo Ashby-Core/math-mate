@@ -103,7 +103,7 @@ beforeEach(() => {
   vi.mocked(insertCheck).mockResolvedValue(true);
   vi.mocked(insertAnnotation).mockResolvedValue("ann-1");
   vi.mocked(setAnnotationNote).mockResolvedValue(true);
-  vi.mocked(uploadSnapshot).mockResolvedValue("u1/s1/c1");
+  vi.mocked(uploadSnapshot).mockResolvedValue(true);
 });
 
 describe("handleCheck — anchoring by verdict", () => {
@@ -169,20 +169,22 @@ describe("handleCheck — persistence", () => {
       judgment: judgment(),
       model: "claude-sonnet-5-6",
       usage,
-      snapshotPath: "u1/s1/c1",
+      snapshotPath: `u1/s1/${row.id}`,
       snapshotExpiresAt: "2026-01-31T00:00:00.000Z",
     });
     expect(uploadSnapshot).toHaveBeenCalledWith(deps.supabase, `u1/s1/${row.id}`, ["AAAA"]);
   });
 
   it("still completes the Check when the snapshot can't be stored", async () => {
-    vi.mocked(uploadSnapshot).mockResolvedValue(null);
+    vi.mocked(uploadSnapshot).mockResolvedValue(false);
     const { deps } = makeDeps();
     expect((await check(deps)).annotation).not.toBeNull();
-    expect(vi.mocked(insertCheck).mock.calls[0][1]).toMatchObject({
-      snapshotPath: null,
-      snapshotExpiresAt: null,
-    });
+  });
+
+  it("stores no image without a Check row to expire it", async () => {
+    vi.mocked(insertCheck).mockResolvedValue(false);
+    await expect(check(makeDeps().deps)).rejects.toThrow();
+    expect(uploadSnapshot).not.toHaveBeenCalled();
   });
 
   it("drops a linked Topic that isn't on the Problem", async () => {

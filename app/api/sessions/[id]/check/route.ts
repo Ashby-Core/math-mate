@@ -6,6 +6,7 @@ import { getSessionById } from "@/app/queries/sessions";
 import { getWorkBatches } from "@/app/queries/workBatches";
 import { getAnthropic } from "@/app/tutor/anthropic";
 import { handleCheck, type CheckIntent } from "@/app/tutor/check";
+import { CHECK_INTENTS, MAX_SNAPSHOT_TILES, MAX_TILE_CHARS } from "@/app/tutor/constants";
 import { toCheckMeta } from "@/app/tutor/responseShape";
 import { ndjsonResponse } from "@/lib/ndjson";
 import {
@@ -19,10 +20,6 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const INTENTS: CheckIntent[] = ["verify", "stuck"];
-const MAX_TILES = 8;
-/** The Messages API's per-image limit, in base64 characters. */
-const MAX_TILE_CHARS = 5_000_000;
 /** The start of a base64 PNG. */
 const PNG = /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/;
 
@@ -32,14 +29,16 @@ const error = (status: number, message: string) =>
 function parseBody(body: unknown) {
   const { intent, uptoSeq, rendererVersion, tiles } = (body ?? {}) as Record<string, unknown>;
   const ok =
-    INTENTS.includes(intent as CheckIntent) &&
+    CHECK_INTENTS.includes(intent as CheckIntent) &&
     Number.isSafeInteger(uptoSeq) &&
     (uptoSeq as number) >= 0 &&
     Number.isSafeInteger(rendererVersion) &&
     Array.isArray(tiles) &&
     tiles.length >= 1 &&
-    tiles.length <= MAX_TILES &&
-    tiles.every((t) => typeof t === "string" && t.length <= MAX_TILE_CHARS && PNG.test(t));
+    tiles.length <= MAX_SNAPSHOT_TILES &&
+    tiles.every(
+      (tile) => typeof tile === "string" && tile.length <= MAX_TILE_CHARS && PNG.test(tile),
+    );
   return ok
     ? {
         intent: intent as CheckIntent,
@@ -83,7 +82,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!found) return error(404, "Problem not found");
 
   try {
-    const events = decodeEvents(batches.flatMap((b) => b.events));
+    const events = decodeEvents(batches.flatMap((batch) => batch.events));
     const result = await handleCheck(
       { anthropic: getAnthropic(), supabase },
       {

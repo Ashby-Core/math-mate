@@ -121,6 +121,7 @@ describe("POST /api/sessions/[id]/check — guards", () => {
     ["no tiles", { tiles: [] }],
     ["a tile that isn't base64", { tiles: ["not base64!"] }],
     ["a fractional seq", { uptoSeq: 1.5 }],
+    ["too many tiles", { tiles: Array(21).fill("iVBORw0KGgo=") }],
   ])("400s %s", async (_, over) => {
     expect((await send(body(over))).status).toBe(400);
     expect(m.handleCheck).not.toHaveBeenCalled();
@@ -143,6 +144,10 @@ describe("POST /api/sessions/[id]/check — the Check", () => {
     const [, input] = m.handleCheck.mock.calls[0];
     expect(input).toMatchObject({ sessionId: "s1", intent: "verify", uptoSeq: 2 });
     expect(input.regions.map((r: { itemIds: number[] }) => r.itemIds)).toEqual([[1], [2]]);
+  });
+
+  it("accepts the many tiles of a very long Canvas", async () => {
+    expect((await send(body({ tiles: Array(20).fill("iVBORw0KGgo=") }))).status).toBe(200);
   });
 
   it("streams meta, tokens, then done", async () => {

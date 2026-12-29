@@ -20,8 +20,8 @@ export default function AnnotationNotes({
 }) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
 
-  return notes.map(({ id, note, bounds }, i) => {
-    const open = toggled[id] ?? i === notes.length - 1;
+  return notes.map(({ id, note, bounds }, index) => {
+    const open = toggled[id] ?? index === notes.length - 1;
     const right = bounds.x + bounds.w + GAP;
     const fits = right * scale + NOTE_WIDTH <= WIDTH * scale;
     const left = fits

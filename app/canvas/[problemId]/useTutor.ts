@@ -43,7 +43,7 @@ export function useTutor(args: {
       const res = await post(`/api/sessions/${sessionId}/greeting`);
       if (res.status !== 200 || !res.body) return;
       for await (const frame of readFrames(res.body)) {
-        if (frame.type === "token") setGreeting((text) => text + frame.text);
+        if (frame.type === "token") setGreeting((soFar) => soFar + frame.text);
         if (frame.type === "error") setGreeting("");
       }
     })().catch((err) => console.error("Error greeting:", err));
@@ -57,7 +57,7 @@ export function useTutor(args: {
       let annotationId: string | null = null;
       // A note that didn't finish arriving isn't kept, so it isn't shown.
       const fail = (reason: string) => {
-        setAnnotations((notes) => notes.filter((n) => n.id !== annotationId));
+        setAnnotations((notes) => notes.filter((note) => note.id !== annotationId));
         setMessage(reason);
       };
       try {
@@ -68,7 +68,7 @@ export function useTutor(args: {
           intent,
           uptoSeq,
           rendererVersion: snapshot.rendererVersion,
-          tiles: snapshot.tiles.map((t) => t.url.slice(t.url.indexOf(",") + 1)),
+          tiles: snapshot.tiles.map(({ url }) => url.slice(url.indexOf(",") + 1)),
         });
         if (!res.ok || !res.body) return fail((await res.json()).error ?? FAILED);
 
@@ -82,11 +82,11 @@ export function useTutor(args: {
               setAnnotations((notes) => [...notes, added]);
             }
           } else if (frame.type === "token") {
-            if (!annotationId) setMessage((text) => text + frame.text);
+            if (!annotationId) setMessage((soFar) => soFar + frame.text);
             else {
               setAnnotations((notes) =>
-                notes.map((n) =>
-                  n.id === annotationId ? { ...n, note: n.note + frame.text } : n,
+                notes.map((note) =>
+                  note.id === annotationId ? { ...note, note: note.note + frame.text } : note,
                 ),
               );
             }
