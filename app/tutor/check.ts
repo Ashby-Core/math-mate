@@ -15,7 +15,7 @@ import {
   CHECK_INTENTS,
   CHECK_MAX_TOKENS,
   CHECK_MODEL,
-  SNAPSHOT_RETENTION_DAYS,
+  RETENTION_POLICY,
 } from "./constants";
 import { resolvePrerequisites } from "./gaps";
 import { streamTutorText } from "./replyStream";
@@ -300,7 +300,7 @@ export async function handleCheck(
 
   const checkId = crypto.randomUUID();
   const snapshotPath = `${studentId}/${sessionId}/${checkId}`;
-  const expiresAt = new Date(Date.now() + SNAPSHOT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + RETENTION_POLICY.snapshotDays * 24 * 60 * 60 * 1000);
   const saved = await insertCheck(supabase, {
     id: checkId,
     sessionId,
