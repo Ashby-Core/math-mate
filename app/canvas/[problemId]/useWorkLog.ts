@@ -45,6 +45,8 @@ type Session = {
   status: SessionStatus;
   problem: { id: string; questionContent: string };
   annotations: AnnotationWithThread[];
+  readBack: string | null;
+  wrapUp: string | null;
 };
 
 async function sendBatch(sessionId: string, events: EncodedEvent[]): Promise<SendResult> {

@@ -86,6 +86,24 @@ export async function getLatestJudgment(
   return (data?.judgment as CheckJudgment | undefined) ?? null;
 }
 
+/** One Check's judgment, or null if it can't be read. */
+export async function getJudgment(
+  supabase: SupabaseClient,
+  checkId: string,
+): Promise<CheckJudgment | null> {
+  const { data, error } = await supabase
+    .from("checks")
+    .select("judgment")
+    .eq("id", checkId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Error fetching the judgment:", error.message);
+    return null;
+  }
+  return (data?.judgment as CheckJudgment | undefined) ?? null;
+}
+
 export type CheckSnapshot = { checkId: string; folder: string };
 
 /**

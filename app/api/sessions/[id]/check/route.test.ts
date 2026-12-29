@@ -123,7 +123,7 @@ describe("POST /api/sessions/[id]/check — guards", () => {
   });
 
   it.each([
-    ["an unknown intent", { intent: "final_answer" }],
+    ["an unknown intent", { intent: "guess" }],
     ["no tiles", { tiles: [] }],
     ["a tile that isn't base64", { tiles: ["not base64!"] }],
     ["a fractional seq", { uptoSeq: 1.5 }],
@@ -160,11 +160,28 @@ describe("POST /api/sessions/[id]/check — the Check", () => {
     const res = await send();
     expect(res.headers.get("Content-Type")).toBe("application/x-ndjson");
     expect(await frames(res)).toEqual([
-      { type: "meta", annotationId: "a1", anchoredItemIds: [2], status: "active" },
+      {
+        type: "meta",
+        annotationId: "a1",
+        anchoredItemIds: [2],
+        status: "active",
+        readBack: null,
+      },
       { type: "token", text: "What about " },
       { type: "token", text: "this step?" },
       { type: "done" },
     ]);
+  });
+
+  it("sends the read-back of a Final Answer in meta", async () => {
+    m.handleCheck.mockResolvedValue({
+      annotation: null,
+      readBack: "x = 7",
+      reply: reply("I read your answer as x = 7, is that right?"),
+    });
+    const all = await frames(await send(body({ intent: "final_answer" })));
+    expect(all[0]).toMatchObject({ annotationId: null, readBack: "x = 7", status: "active" });
+    expect(m.handleCheck.mock.calls[0][1]).toMatchObject({ intent: "final_answer" });
   });
 
   it("keeps the answer and the judgment off the wire", async () => {

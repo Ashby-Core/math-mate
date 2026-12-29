@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   getWorkBatches: vi.fn(),
   getAnnotations: vi.fn(),
   getThreadMessages: vi.fn(),
+  getFinalAnswerState: vi.fn(),
 }));
 
 vi.mock("@/app/queries/auth", () => ({ requireUserApi: m.requireUserApi }));
@@ -29,6 +30,8 @@ vi.mock("@/app/queries/workBatches", () => ({ getWorkBatches: m.getWorkBatches }
 
 vi.mock("@/app/queries/annotations", () => ({ getAnnotations: m.getAnnotations }));
 vi.mock("@/app/queries/threads", () => ({ getThreadMessages: m.getThreadMessages }));
+
+vi.mock("@/app/queries/finalAnswers", () => ({ getFinalAnswerState: m.getFinalAnswerState }));
 
 import { POST } from "./route";
 
@@ -62,9 +65,28 @@ beforeEach(() => {
   m.getWorkBatches.mockResolvedValue([]);
   m.getAnnotations.mockResolvedValue([]);
   m.getThreadMessages.mockResolvedValue([]);
+  m.getFinalAnswerState.mockResolvedValue({ readBack: null, judged: false, wrapUp: null });
 });
 
 describe("POST /api/canvas-sessions", () => {
+  it("returns a read-back still awaiting confirmation, without the Check behind it", async () => {
+    m.getResumableSession.mockResolvedValue({ id: "old", status: "active" });
+    m.getFinalAnswerState.mockResolvedValue({
+      readBack: { checkId: "check-1", value: "x = 7" },
+      judged: false,
+      wrapUp: null,
+    });
+    const res = await open();
+    expect(res.body).toMatchObject({ readBack: "x = 7", wrapUp: null });
+    expect(res.text).not.toContain("check-1");
+  });
+
+  it("returns a completed Session's wrap-up", async () => {
+    m.getResumableSession.mockResolvedValue({ id: "old", status: "completed" });
+    m.getFinalAnswerState.mockResolvedValue({ readBack: null, judged: true, wrapUp: "Done." });
+    expect((await open()).body).toMatchObject({ status: "completed", wrapUp: "Done." });
+  });
+
   it("creates a session and returns the Problem without its answer", async () => {
     const res = await open();
     expect(res.status).toBe(200);
@@ -74,6 +96,8 @@ describe("POST /api/canvas-sessions", () => {
       problem: { id: "p1", questionContent: "What is 3/4 + 1/8?" },
       events: [],
       annotations: [],
+      readBack: null,
+      wrapUp: null,
     });
     expect(res.text).not.toContain("7/8");
   });

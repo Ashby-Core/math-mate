@@ -4,6 +4,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Problem, StudentProfile } from "@/app/types";
 import { getAnnotations, insertAnnotation, setAnnotationNote } from "@/app/queries/annotations";
 import { insertCheck, uploadSnapshot } from "@/app/queries/checks";
+import { setReadBack } from "@/app/queries/finalAnswers";
+import { updateMasteryCounts } from "@/app/queries/masteries";
 import { classifyMisconception, matchWeakness } from "@/app/queries/claude";
 import {
   getWeaknessesForTopic,
@@ -19,6 +21,8 @@ vi.mock("@/app/queries/annotations", () => ({
 }));
 vi.mock("@/app/queries/checks", () => ({ insertCheck: vi.fn(), uploadSnapshot: vi.fn() }));
 vi.mock("@/app/queries/claude", () => ({ classifyMisconception: vi.fn(), matchWeakness: vi.fn() }));
+vi.mock("@/app/queries/finalAnswers", () => ({ setReadBack: vi.fn() }));
+vi.mock("@/app/queries/masteries", () => ({ updateMasteryCounts: vi.fn() }));
 vi.mock("@/app/queries/weaknesses", () => ({
   getWeaknessesForTopic: vi.fn(),
   incrementWeakness: vi.fn(),
@@ -116,6 +120,7 @@ beforeEach(() => {
   vi.mocked(insertAnnotation).mockResolvedValue("ann-1");
   vi.mocked(setAnnotationNote).mockResolvedValue(true);
   vi.mocked(uploadSnapshot).mockResolvedValue(true);
+  vi.mocked(setReadBack).mockResolvedValue(true);
   vi.mocked(classifyMisconception).mockResolvedValue("keeps the sign when moving a term");
   vi.mocked(getWeaknessesForTopic).mockResolvedValue([]);
   vi.mocked(matchWeakness).mockResolvedValue("novel");
@@ -377,5 +382,46 @@ describe("handleCheck — Misconception pipeline", () => {
     await expect(result.misconceptionPromise).resolves.toBeUndefined();
     expect(result.annotation).not.toBeNull();
     expect(await read(result.reply)).toBe("What happens to 5?");
+  });
+});
+
+describe("handleCheck — reading back a Final Answer", () => {
+  const asFinal = { intent: "final_answer" as const };
+  const answered = (over: Partial<CheckJudgment> = {}) =>
+    judgment({ finalAnswerRead: "x = 7", ...over });
+
+  it("asks the Student to confirm what was read, pinning no note and judging nothing", async () => {
+    const { deps, stream } = makeDeps(answered());
+    const result = await check(deps, asFinal);
+    expect(result).toMatchObject({ annotation: null, readBack: "x = 7", misconceptionPromise: null });
+    expect(await read(result.reply)).toBe("I read your answer as x = 7, is that right?");
+    expect(setReadBack).toHaveBeenCalledWith(deps.supabase, "s1", {
+      checkId: vi.mocked(insertCheck).mock.calls[0][1].id,
+      value: "x = 7",
+    });
+    expect(insertAnnotation).not.toHaveBeenCalled();
+    expect(stream).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no answer is in the Work", { finalAnswerRead: null }],
+    ["the answer can't be read", { finalAnswerRead: "[unreadable]" }],
+    ["the Work can't be read", { verdict: "unreadable" as const }],
+  ])("drops any earlier read-back when %s", async (_, over) => {
+    const { deps } = makeDeps(answered(over));
+    expect((await check(deps, asFinal)).readBack).toBeNull();
+    expect(setReadBack).toHaveBeenCalledWith(deps.supabase, "s1", null);
+  });
+
+  it("leaves the read-back alone on an ordinary Check", async () => {
+    const result = await check(makeDeps(answered()).deps);
+    expect(result.readBack).toBeNull();
+    expect(setReadBack).not.toHaveBeenCalled();
+  });
+
+  it.each(["verify", "stuck", "final_answer"] as const)("a %s Check never writes Mastery", async (intent) => {
+    const { deps } = makeDeps(answered());
+    await read((await check(deps, { intent })).reply);
+    expect(updateMasteryCounts).not.toHaveBeenCalled();
   });
 });

@@ -8,6 +8,7 @@ import {
   type Annotation,
 } from "@/app/queries/annotations";
 import { insertCheck, uploadSnapshot } from "@/app/queries/checks";
+import { setReadBack } from "@/app/queries/finalAnswers";
 import { RENDERER_VERSION, type Region } from "@/lib/work";
 import { canvasSystem } from "./canvasPrompt";
 import {
@@ -15,6 +16,7 @@ import {
   CHECK_INTENTS,
   CHECK_MAX_TOKENS,
   CHECK_MODEL,
+  readBackQuestion,
   RETENTION_POLICY,
 } from "./constants";
 import { resolvePrerequisites } from "./gaps";
@@ -42,6 +44,8 @@ export type CheckJudgment = {
 };
 
 export const UNREADABLE_MESSAGE = "I couldn't read that, try again.";
+export const NO_FINAL_ANSWER_MESSAGE =
+  "I couldn't find a final answer in your Work. Write it clearly, then try again.";
 
 const stringSchema = { type: "string" };
 const nullableStringSchema = { anyOf: [{ type: "string" }, { type: "null" }] };
@@ -82,7 +86,8 @@ const CHECK_SCHEMA = objectSchema({
   misconception: { ...nullableStringSchema, description: "Internal: the wrong belief behind the mistake, else null." },
   finalAnswerRead: {
     ...nullableStringSchema,
-    description: "The final answer as written in the Work, if there is one. Null otherwise.",
+    description:
+      "The final answer exactly as the Student wrote it in the Work, even if it is wrong. Never corrected or computed. Null if they wrote none.",
   },
 });
 
@@ -94,6 +99,10 @@ const INTENTS: Record<CheckIntent, { asked: string; task: string }> = {
   stuck: {
     asked: "I'm stuck",
     task: "find where they stopped, so they can be asked one guiding question about their next step.",
+  },
+  final_answer: {
+    asked: "This is my final answer",
+    task: "transcribe their final answer into finalAnswerRead, and judge the Work and find the first mistake if there is one.",
   },
 };
 
@@ -173,11 +182,18 @@ function workAtMistake(judgment: CheckJudgment): string {
 }
 
 /** Starts the detached pipeline for a mistake traced to a Topic, else null. */
-function recordMisconception(
+export function recordMisconception(
   deps: { anthropic: Anthropic; supabase: SupabaseClient },
-  input: { checkId: string; judgment: CheckJudgment; profile: StudentProfile; problem: Problem },
+  input: {
+    checkId: string;
+    judgment: CheckJudgment;
+    profile: StudentProfile;
+    problem: Problem;
+    /** The confirmed Final Answer, if that is what turned out wrong. */
+    finalAnswer?: string;
+  },
 ): Promise<void> | null {
-  const { checkId, judgment, profile, problem } = input;
+  const { checkId, judgment, profile, problem, finalAnswer } = input;
   const { verdict, linkedTopicId, misconception } = judgment;
   if (verdict !== "mistake" || !linkedTopicId || !misconception) return null;
   return runMisconceptionPipeline(deps, {
@@ -187,7 +203,10 @@ function recordMisconception(
     topicName: profile.topicMasteryScores[linkedTopicId]?.name ?? "",
     question: problem.questionContent,
     correctAnswer: problem.correctAnswer,
-    studentAnswer: workAtMistake(judgment),
+    studentAnswer:
+      finalAnswer === undefined
+        ? workAtMistake(judgment)
+        : `${workAtMistake(judgment)}\nFinal answer: ${finalAnswer}`,
     suspectedMisconception: misconception,
   });
 }
@@ -233,7 +252,7 @@ Write the note.`;
 
 const NOTE_INSTRUCTION = `Write the note that will be pinned beside one spot in the Student's Work. For "mistake", ask a question about that spot that helps them see the slip. For "on_track", say so briefly and name what they did well. For "incomplete", ask what they would do next. If they are stuck, ask one guiding question from where they stopped.`;
 
-async function* onlyMessage(message: string) {
+export async function* onlyMessage(message: string) {
   yield message;
 }
 
@@ -294,7 +313,37 @@ async function judge(
   return judgment && { judgment, message: result.message };
 }
 
+/** What the judgment read as the Final Answer, if it read one. */
+function readFinalAnswer({ verdict, finalAnswerRead }: CheckJudgment): string | null {
+  const value = finalAnswerRead?.trim();
+  return verdict === "unreadable" || !value || value === "[unreadable]" ? null : value;
+}
+
+/**
+ * Holds what was read for the Student to confirm, replacing any earlier
+ * read-back. The words are fixed, so no model call is made.
+ */
+async function readBackResult(
+  supabase: SupabaseClient,
+  sessionId: string,
+  checkId: string,
+  judgment: CheckJudgment,
+): Promise<CheckResult> {
+  const value = readFinalAnswer(judgment);
+  const saved = await setReadBack(supabase, sessionId, value ? { checkId, value } : null);
+  if (!saved) throw new Error("Could not save the read-back");
+  const missing = judgment.verdict === "unreadable" ? UNREADABLE_MESSAGE : NO_FINAL_ANSWER_MESSAGE;
+  return {
+    annotation: null,
+    readBack: value,
+    reply: onlyMessage(value ? readBackQuestion(value) : missing),
+    misconceptionPromise: null,
+  };
+}
+
 export type CheckResult = {
+  /** The Final Answer awaiting confirmation, from a `final_answer` Check. */
+  readBack: string | null;
   /** The Annotation written, or null if this Check produced none. */
   annotation: Pick<Annotation, "id" | "anchoredItemIds"> | null;
   /** The Tutor's words. Consuming it changes no state beyond saving the note. */
@@ -331,7 +380,12 @@ export async function handleCheck(
   const notes = await getAnnotations(supabase, sessionId);
   const judged = await judge(anthropic, { ...input, notes: notes ?? [] });
   if (!judged) {
-    return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE), misconceptionPromise: null };
+    return {
+      annotation: null,
+      readBack: null,
+      reply: onlyMessage(UNREADABLE_MESSAGE),
+      misconceptionPromise: null,
+    };
   }
   const { judgment, message } = judged;
 
@@ -355,8 +409,15 @@ export async function handleCheck(
   // After the row, so no image is ever stored without one to expire it.
   await uploadSnapshot(supabase, snapshotPath, tiles);
 
+  if (intent === "final_answer") return readBackResult(supabase, sessionId, checkId, judgment);
+
   if (judgment.verdict === "unreadable") {
-    return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE), misconceptionPromise: null };
+    return {
+      annotation: null,
+      readBack: null,
+      reply: onlyMessage(UNREADABLE_MESSAGE),
+      misconceptionPromise: null,
+    };
   }
 
   const anchoredItemIds = anchorFor(judgment, regions);
@@ -371,6 +432,7 @@ export async function handleCheck(
   const reply = streamTutorText(anthropic, NOTE_INSTRUCTION, replyContent(problem, intent, judgment));
   return {
     annotation: { id, anchoredItemIds },
+    readBack: null,
     reply: keepNote(supabase, id, reply),
     misconceptionPromise: recordMisconception(deps, { checkId, judgment, profile, problem }),
   };

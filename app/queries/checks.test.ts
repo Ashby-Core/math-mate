@@ -8,6 +8,7 @@ import {
   removeSnapshot,
   uploadSnapshot,
   type NewCheck,
+  getJudgment,
 } from "./checks";
 import { fakeSupabase } from "./testSupabase";
 
@@ -138,5 +139,19 @@ describe("clearSnapshotPaths", () => {
   it("returns false on error", async () => {
     const { client } = fakeSupabase({ error: { message: "boom" } });
     expect(await clearSnapshotPaths(client, ["c1"])).toBe(false);
+  });
+});
+
+describe("getJudgment", () => {
+  it("returns that Check's judgment", async () => {
+    const { client, chains } = fakeSupabase({ data: { judgment: { verdict: "mistake" } } });
+    expect(await getJudgment(client, "c1")).toEqual({ verdict: "mistake" });
+    expect(chains[0].eq).toHaveBeenCalledWith("id", "c1");
+  });
+
+  it("returns null on error", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = fakeSupabase({ data: null, error: { message: "boom" } });
+    expect(await getJudgment(client, "c1")).toBeNull();
   });
 });
