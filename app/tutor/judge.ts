@@ -31,6 +31,9 @@ export type JudgeResult = {
   valueMatchesFinalAnswer?: boolean;
 };
 
+/** The two things every judgment of a Student's answer decides. */
+export type AnswerVerdict = Pick<JudgeResult, "isAttempt" | "correct">;
+
 export type JudgeArgs = {
   anthropic: Anthropic;
   /** The phase whose question is being graded — only "gap_check" or "solve". */
@@ -176,7 +179,7 @@ export async function judgePracticeAnswer(
     thread: Pick<ThreadMessage, "author" | "body">[];
     answer: string;
   },
-): Promise<Pick<JudgeResult, "isAttempt" | "correct">> {
+): Promise<AnswerVerdict> {
   const { topicName, question, thread, answer } = input;
   const result = await createStructured(anthropic, {
     model: CANVAS_JUDGE_MODEL,

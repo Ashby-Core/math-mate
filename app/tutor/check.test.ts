@@ -405,7 +405,12 @@ describe("handleCheck — reading back a Final Answer", () => {
   it("asks the Student to confirm what was read, pinning no note and judging nothing", async () => {
     const { deps, stream } = makeDeps(answered());
     const result = await check(deps, asFinal);
-    expect(result).toMatchObject({ annotation: null, readBack: "x = 7", misconceptionPromise: null });
+    const checkId = vi.mocked(insertCheck).mock.calls[0][1].id;
+    expect(result).toMatchObject({
+      annotation: null,
+      readBack: { checkId, value: "x = 7" },
+      misconceptionPromise: null,
+    });
     expect(await read(result.reply)).toBe("I read your answer as x = 7, is that right?");
     expect(setReadBack).toHaveBeenCalledWith(deps.supabase, "s1", {
       checkId: vi.mocked(insertCheck).mock.calls[0][1].id,
@@ -423,6 +428,21 @@ describe("handleCheck — reading back a Final Answer", () => {
     const { deps } = makeDeps(answered(over));
     expect((await check(deps, asFinal)).readBack).toBeNull();
     expect(setReadBack).toHaveBeenCalledWith(deps.supabase, "s1", null);
+  });
+
+  it.each([
+    ["refused", { stop_reason: "refusal" }],
+    ["unparseable", { text: "not json" }],
+  ])("drops any earlier read-back when the judgment is %s", async (_, response) => {
+    const { deps } = makeDeps(response);
+    const result = await check(deps, asFinal);
+    expect(result.readBack).toBeNull();
+    expect(setReadBack).toHaveBeenCalledWith(deps.supabase, "s1", null);
+  });
+
+  it("keeps the read-back when an ordinary Check's judgment is refused", async () => {
+    await check(makeDeps({ stop_reason: "refusal" }).deps);
+    expect(setReadBack).not.toHaveBeenCalled();
   });
 
   it("leaves the read-back alone on an ordinary Check", async () => {
@@ -510,7 +530,6 @@ describe("handleCheck — Gaps", () => {
   });
 
   it.each([
-    ["the Student has answered its question", { countedTopicIds: [OTHER] }, {}, {}],
     ["its note's strokes are erased", {}, {}, { regions: regions.slice(1) }],
     [
       "its note never arrived",
@@ -522,7 +541,12 @@ describe("handleCheck — Gaps", () => {
     exploring(state);
     await run(over, input);
     expect(savedState()?.exploring).toMatchObject({ topicId: TOPIC, annotationId: "ann-1" });
-    expect(savedState()?.countedTopicIds).toEqual("countedTopicIds" in state ? [OTHER] : []);
+  });
+
+  it("keeps a Gap reopened on an already counted Topic open until it is answered", async () => {
+    exploring({ countedTopicIds: [OTHER] });
+    await run();
+    expect(saveGapExploration).not.toHaveBeenCalled();
   });
 
   it("closes the Gap once the Work is back on track", async () => {

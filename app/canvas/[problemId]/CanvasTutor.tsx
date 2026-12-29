@@ -108,6 +108,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     onReadBack: finalAnswer.setReadBack,
   });
   const busy = checking || finalAnswer.answering;
+  const { readBack } = finalAnswer;
   // Numbered before erased ones are set aside, so a note keeps its number.
   const numbered = useMemo(
     () =>
@@ -152,7 +153,10 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const tileCount = useMemo(() => {
     const measure = typeof document === "undefined" ? null : document.createElement("canvas");
     const top = measure ? problemBottom(measure.getContext("2d")!, problem) : 0;
-    const inkBottom = work.map(itemBounds).reduce((low, b) => Math.max(low, b.y + b.h), top);
+    const inkBottom = work.map(itemBounds).reduce(
+      (lowest, bounds) => Math.max(lowest, bounds.y + bounds.h),
+      top,
+    );
     return Math.ceil((inkBottom + ROOM_BELOW) / TILE_HEIGHT);
   }, [work, problem]);
 
@@ -335,19 +339,19 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   return (
     <main className="mx-auto max-w-[880px] px-2 pb-8">
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-gray-50 py-2">
-        {(Object.keys(TOOL_LABELS) as Tool[]).map((t) => (
+        {(Object.keys(TOOL_LABELS) as Tool[]).map((option) => (
           <Button
-            key={t}
+            key={option}
             size="sm"
-            variant={tool === t ? "default" : "outline"}
-            aria-pressed={tool === t}
+            variant={tool === option ? "default" : "outline"}
+            aria-pressed={tool === option}
             disabled={readOnly}
             onClick={() => {
-              setTool(t);
+              setTool(option);
               setTypingAt(null);
             }}
           >
-            {TOOL_LABELS[t]}
+            {TOOL_LABELS[option]}
           </Button>
         ))}
         <Button
@@ -412,13 +416,15 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
               </p>
             ),
         )}
-        {active && finalAnswer.readBack !== null && (
+        {active && readBack && (
           <ReadBackPrompt
-            key={finalAnswer.readBack}
-            value={finalAnswer.readBack}
+            key={readBack.checkId}
+            value={readBack.value}
             disabled={readOnly || busy}
-            onConfirm={() => void finalAnswer.answer({ confirm: true })}
-            onTyped={(value) => void finalAnswer.answer({ value })}
+            onConfirm={() =>
+              void finalAnswer.answer({ checkId: readBack.checkId, confirm: true })
+            }
+            onTyped={(value) => void finalAnswer.answer({ checkId: readBack.checkId, value })}
           />
         )}
         {finalAnswer.completed && (

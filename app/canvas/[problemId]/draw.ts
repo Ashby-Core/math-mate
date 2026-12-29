@@ -65,7 +65,6 @@ export function drawStroke(
   ctx.stroke();
 }
 
-/** Draws one item of the Work: a stroke or typed math. */
 export function drawItem(ctx: CanvasRenderingContext2D, item: WorkItem) {
   if (isTyped(item)) drawTypedMath(ctx, item, "#111");
   else drawStroke(ctx, item);

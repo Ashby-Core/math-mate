@@ -189,15 +189,15 @@ export function decodeEvents(input: unknown): WorkEvent[] {
 }
 
 /** The id of the item an event puts on the Canvas, if it adds one. */
-function addedId(e: WorkEvent): number | undefined {
-  if (e.kind === "stroke_added") return e.stroke.id;
-  if (e.kind === "typed_added") return e.item.id;
+function addedId(event: WorkEvent): number | undefined {
+  if (event.kind === "stroke_added") return event.stroke.id;
+  if (event.kind === "typed_added") return event.item.id;
   return undefined;
 }
 
 /** An id that no item in the log has used. */
 export function nextItemId(events: WorkEvent[]): number {
-  return events.reduce((max, e) => Math.max(max, addedId(e) ?? 0), 0) + 1;
+  return events.reduce((max, event) => Math.max(max, addedId(event) ?? 0), 0) + 1;
 }
 
 const addAction = (item: WorkItem): WorkAction =>

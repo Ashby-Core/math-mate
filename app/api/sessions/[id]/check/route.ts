@@ -1,8 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { requireUserApi } from "@/app/queries/auth";
 import { getProblemById } from "@/app/queries/problems";
 import { buildProfile } from "@/app/queries/profile";
-import { getSessionById } from "@/app/queries/sessions";
 import { getWorkBatches } from "@/app/queries/workBatches";
 import { getAnthropic } from "@/app/tutor/anthropic";
 import { handleCheck, type CheckIntent } from "@/app/tutor/check";
@@ -16,15 +14,13 @@ import {
   RENDERER_VERSION,
   replay,
 } from "@/lib/work";
+import { error, openActiveSession } from "../activeSession";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** The start of a base64 PNG. */
 const PNG = /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/;
-
-const error = (status: number, message: string) =>
-  NextResponse.json({ error: message }, { status });
 
 function parseBody(body: unknown) {
   const { intent, uptoSeq, rendererVersion, tiles } = (body ?? {}) as Record<string, unknown>;
@@ -55,20 +51,9 @@ function parseBody(body: unknown) {
  * client.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (process.env.NODE_ENV === "production") return error(404, "Not found");
-  const { id: sessionId } = await params;
-
-  const auth = await requireUserApi();
-  if (!auth) return error(401, "Unauthorized");
-  const { supabase, user } = auth;
-
-  const body = parseBody(await req.json().catch(() => null));
-  if (!body) return error(400, "Invalid Check");
-
-  const session = await getSessionById(supabase, sessionId);
-  if (!session) return error(404, "Session not found");
-  if (session.studentId !== user.id) return error(403, "Forbidden");
-  if (session.status !== "active") return error(409, "Session is not active");
+  const opened = await openActiveSession(req, params, parseBody, "Invalid Check");
+  if (opened instanceof NextResponse) return opened;
+  const { supabase, user, body, sessionId, session } = opened;
   if (body.rendererVersion !== RENDERER_VERSION) {
     return error(409, "This page is out of date. Reload it and try again.");
   }

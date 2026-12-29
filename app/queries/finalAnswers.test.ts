@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WRAP_UP_FALLBACK } from "@/app/tutor/constants";
 import {
   claimFirstAttempt,
   getFinalAnswerState,
@@ -64,10 +65,19 @@ describe("settleFinalAnswer", () => {
     expect(chains[0].eq).toHaveBeenCalledWith("final_answer_read_back->>checkId", "c1");
   });
 
+  it("stores a fallback wrap-up in the same write that completes the Session", async () => {
+    const { client, chains } = fakeSupabase({ data: [{ id: "s1" }] });
+    await settleFinalAnswer(client, "s1", { checkId: "c1", correct: true });
+    expect(chains[0].update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "completed", completion_summary: WRAP_UP_FALLBACK }),
+    );
+  });
+
   it("leaves the status alone for a wrong answer", async () => {
     const { client, chains } = fakeSupabase({ data: [{ id: "s1" }] });
     await settleFinalAnswer(client, "s1", { checkId: "c1", correct: false });
     expect(chains[0].update.mock.calls[0][0]).not.toHaveProperty("status");
+    expect(chains[0].update.mock.calls[0][0]).not.toHaveProperty("completion_summary");
   });
 
   it.each([

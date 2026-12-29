@@ -63,21 +63,24 @@ export function placeTypedMath(
   if (!(width > 0 && height > 0)) return null;
 
   const scale = Math.min(FONT_SIZE / UNITS_PER_EM, (canvasWidth - 2 * MARGIN) / width);
-  const w = Math.ceil(width * scale);
-  const h = Math.max(MIN_HEIGHT, Math.ceil(height * scale));
-  const x = Math.round(Math.max(0, Math.min(at.x, canvasWidth - MARGIN - w)));
-  const y = Math.round(Math.max(0, at.y - h / 2));
-  return { latex, x, y, w, h };
+  const boxWidth = Math.ceil(width * scale);
+  const boxHeight = Math.max(MIN_HEIGHT, Math.ceil(height * scale));
+  const left = Math.round(Math.max(0, Math.min(at.x, canvasWidth - MARGIN - boxWidth)));
+  const top = Math.round(Math.max(0, at.y - boxHeight / 2));
+  return { latex, x: left, y: top, w: boxWidth, h: boxHeight };
 }
 
 /** Applies an SVG `transform` attribute to the canvas. */
 function transform(ctx: CanvasRenderingContext2D, value: string) {
   for (const [, name, list] of value.matchAll(/(\w+)\(([^)]*)\)/g)) {
-    const [a, b, c, d, e, f] = list.split(/[\s,]+/).map(Number);
-    if (name === "translate") ctx.translate(a, b ?? 0);
-    else if (name === "scale") ctx.scale(a, b ?? a);
-    else if (name === "rotate") ctx.rotate((a * Math.PI) / 180);
-    else if (name === "matrix") ctx.transform(a, b, c, d, e, f);
+    const numbers = list.split(/[\s,]+/).map(Number);
+    const [first, second] = numbers;
+    if (name === "translate") ctx.translate(first, second ?? 0);
+    else if (name === "scale") ctx.scale(first, second ?? first);
+    else if (name === "rotate") ctx.rotate((first * Math.PI) / 180);
+    else if (name === "matrix") {
+      ctx.transform(...(numbers as [number, number, number, number, number, number]));
+    }
   }
 }
 

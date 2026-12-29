@@ -1,4 +1,5 @@
 import { SupabaseClient } from "@supabase/supabase-js";
+import { WRAP_UP_FALLBACK } from "@/app/tutor/constants";
 
 // The Final Answer state on the `tutoring_sessions` row.
 
@@ -66,7 +67,12 @@ export async function settleFinalAnswer(
       final_answer_read_back: null,
       final_answer_judged: true,
       // The phase is what the chat tutor, which shares the row, shows as finished.
-      ...(correct && { status: "completed", phase: "review" }),
+      // The wrap-up starts as the fallback, so one is there however the reply goes.
+      ...(correct && {
+        status: "completed",
+        phase: "review",
+        completion_summary: WRAP_UP_FALLBACK,
+      }),
       updated_at: new Date().toISOString(),
     })
     .eq("id", sessionId)

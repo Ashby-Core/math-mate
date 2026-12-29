@@ -1,19 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getThreadAnnotation } from "@/app/queries/annotations";
-import { requireUserApi } from "@/app/queries/auth";
 import { getProblemById } from "@/app/queries/problems";
-import { getSessionById } from "@/app/queries/sessions";
 import { getAnthropic } from "@/app/tutor/anthropic";
 import { MAX_THREAD_TEXT_CHARS, QUICK_REPLIES } from "@/app/tutor/constants";
 import { toThreadMeta } from "@/app/tutor/responseShape";
 import { handleThreadReply, type StudentReply } from "@/app/tutor/thread";
 import { ndjsonResponse } from "@/lib/ndjson";
+import { error, openActiveSession } from "../activeSession";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const error = (status: number, message: string) =>
-  NextResponse.json({ error: message }, { status });
 
 /** Exactly one of a known Quick Reply id or a short text, on one Annotation. */
 function parseBody(body: unknown): { annotationId: string; reply: StudentReply } | null {
@@ -33,20 +29,9 @@ function parseBody(body: unknown): { annotationId: string; reply: StudentReply }
 
 /** The Student replies in an Annotation's Thread and the Tutor's answer streams back. */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (process.env.NODE_ENV === "production") return error(404, "Not found");
-  const { id: sessionId } = await params;
-
-  const auth = await requireUserApi();
-  if (!auth) return error(401, "Unauthorized");
-  const { supabase, user } = auth;
-
-  const body = parseBody(await req.json().catch(() => null));
-  if (!body) return error(400, "Invalid reply");
-
-  const session = await getSessionById(supabase, sessionId);
-  if (!session) return error(404, "Session not found");
-  if (session.studentId !== user.id) return error(403, "Forbidden");
-  if (session.status !== "active") return error(409, "Session is not active");
+  const opened = await openActiveSession(req, params, parseBody, "Invalid reply");
+  if (opened instanceof NextResponse) return opened;
+  const { supabase, user, body, sessionId, session } = opened;
 
   const annotation = await getThreadAnnotation(supabase, body.annotationId);
   if (annotation?.sessionId !== sessionId) return error(404, "Note not found");

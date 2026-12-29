@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { MathfieldElement } from "mathlive";
 import "mathlive/fonts.css";
 import { Button } from "@/app/components/ui/button";
@@ -12,13 +12,15 @@ type TypedMathComposerProps = {
   onCancel: () => void;
 };
 
+type TypedMathComposerOutput = ReactElement;
+
 /** The box a Student types an expression into before it goes on the Canvas. */
 export default function TypedMathComposer({
   left,
   top,
   onPlace,
   onCancel,
-}: TypedMathComposerProps): React.ReactElement {
+}: TypedMathComposerProps): TypedMathComposerOutput {
   const hostRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<MathfieldElement | null>(null);
   const [rejected, setRejected] = useState(false);

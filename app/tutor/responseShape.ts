@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { Problem, StudentProfile } from "@/app/types";
 import type { EncodedEvent } from "@/lib/work";
 import type { AnnotationWithThread, ThreadMessage } from "@/app/queries/threads";
+import type { ReadBack } from "@/app/queries/finalAnswers";
 import { classifyTopic, resolvePrerequisites } from "./gaps";
 import { SESSION_SEED_MESSAGE } from "./conversation";
 import {
@@ -229,7 +230,7 @@ export function toCanvasSessionResponse(args: {
   problem: Problem;
   events: EncodedEvent[];
   annotations: AnnotationWithThread[];
-  readBack: string | null;
+  readBack: ReadBack | null;
   wrapUp: string | null;
 }) {
   return {
@@ -249,7 +250,7 @@ export function toCanvasSessionResponse(args: {
 }
 
 /** The `meta` frame of a confirmed or typed Final Answer. */
-export function toFinalAnswerMeta(args: { status: SessionStatus; readBack: string | null }) {
+export function toFinalAnswerMeta(args: { status: SessionStatus; readBack: ReadBack | null }) {
   return { status: args.status, readBack: args.readBack };
 }
 
@@ -257,7 +258,7 @@ export function toFinalAnswerMeta(args: { status: SessionStatus; readBack: strin
 export function toCheckMeta(args: {
   annotation: { id: string; anchoredItemIds: number[] } | null;
   status: SessionStatus;
-  readBack?: string | null;
+  readBack?: ReadBack | null;
 }) {
   return {
     annotationId: args.annotation?.id ?? null,

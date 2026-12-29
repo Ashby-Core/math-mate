@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import type { ReadBack } from "@/app/queries/finalAnswers";
 import type { AnnotationWithThread, ThreadMessage } from "@/app/queries/threads";
 import type { CheckIntent } from "@/app/tutor/check";
 import type { StudentReply } from "@/app/tutor/thread";
 import { readFrames } from "@/lib/ndjson";
 import type { WorkEvent } from "@/lib/work";
 import { renderSnapshot } from "./renderSnapshot";
+import { post, streamPost } from "./streamPost";
 
 const FAILED = "The Tutor couldn't look just now. Try again.";
 const NO_ANSWER = "The Tutor couldn't answer just now. Try again.";
 const UNSAVED = "Your Work couldn't be saved yet. Check your connection and try again.";
-
-const post = (url: string, body?: unknown) =>
-  fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 
 export type ReplyFailure = { annotationId: string; reason: string };
 
@@ -30,7 +25,7 @@ export function useTutor(args: {
   eventsRef: RefObject<WorkEvent[]>;
   saveAll: () => Promise<boolean>;
   /** Given what a `final_answer` Check read, for the Student to confirm. */
-  onReadBack: (value: string | null) => void;
+  onReadBack: (readBack: ReadBack | null) => void;
 }) {
   const { session, problem, eventsRef, saveAll, onReadBack } = args;
   const sessionId = session?.sessionId;
@@ -75,29 +70,26 @@ export function useTutor(args: {
         const uptoSeq = eventsRef.current.at(-1)?.seq ?? 0;
         const snapshot = renderSnapshot(eventsRef.current, uptoSeq, problem);
         if (!(await saveAll())) return fail(UNSAVED);
-        const res = await post(`/api/sessions/${sessionId}/check`, {
+        const body = {
           intent,
           uptoSeq,
           rendererVersion: snapshot.rendererVersion,
           tiles: snapshot.tiles.map(({ url }) => url.slice(url.indexOf(",") + 1)),
-        });
-        if (!res.ok || !res.body) return fail((await res.json()).error ?? FAILED);
-
-        let finished = false;
-        for await (const frame of readFrames(res.body)) {
+        };
+        const outcome = await streamPost(`/api/sessions/${sessionId}/check`, body, (frame) => {
           if (frame.type === "meta") {
             annotationId = frame.annotationId as string | null;
             const anchoredItemIds = frame.anchoredItemIds as number[];
             if (intent === "final_answer") {
               readingBack = frame.readBack !== null;
-              onReadBack(frame.readBack as string | null);
+              onReadBack(frame.readBack as ReadBack | null);
             }
             if (annotationId) {
               const added = { id: annotationId, anchoredItemIds, note: "", thread: [] };
               setAnnotations((notes) => [...notes, added]);
             }
           } else if (frame.type === "token") {
-            if (readingBack) continue;
+            if (readingBack) return;
             if (!annotationId) setMessage((soFar) => soFar + frame.text);
             else {
               setAnnotations((notes) =>
@@ -106,9 +98,9 @@ export function useTutor(args: {
                 ),
               );
             }
-          } else if (frame.type === "done") finished = true;
-        }
-        if (!finished) fail(FAILED);
+          }
+        });
+        if (!outcome.finished) fail(outcome.refusal ?? FAILED);
       } catch (err) {
         console.error("Error checking:", err);
         fail(FAILED);
@@ -139,16 +131,8 @@ export function useTutor(args: {
       };
       let stored = false;
       try {
-        const res = await post(`/api/sessions/${sessionId}/thread`, {
-          annotationId,
-          ...studentReply,
-        });
-        if (!res.ok || !res.body) {
-          fail((await res.json()).error ?? NO_ANSWER);
-          return false;
-        }
-        let finished = false;
-        for await (const frame of readFrames(res.body)) {
+        const body = { annotationId, ...studentReply };
+        const outcome = await streamPost(`/api/sessions/${sessionId}/thread`, body, (frame) => {
           if (frame.type === "meta") {
             stored = true;
             update((thread) => [...thread, frame.message as ThreadMessage, answer]);
@@ -158,9 +142,9 @@ export function useTutor(args: {
                 entry.id === answer.id ? { ...entry, body: entry.body + frame.text } : entry,
               ),
             );
-          } else if (frame.type === "done") finished = true;
-        }
-        if (!finished) fail(NO_ANSWER);
+          }
+        });
+        if (!outcome.finished) fail(outcome.refusal ?? NO_ANSWER);
       } catch (err) {
         console.error("Error replying:", err);
         fail(NO_ANSWER);
