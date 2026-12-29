@@ -58,3 +58,12 @@ export const GAP_THRESHOLD = 0.6;
  */
 export const WEAKNESS_MATCH_CRITERION =
   "the same underlying conceptual error, even if worded differently, not just the same general topic";
+
+/** Ceiling on a Check's judgment, thinking included; a cost guard. */
+export const CHECK_MAX_TOKENS = 8000;
+
+/** Ceiling on a streamed Canvas tutor message, thinking included. */
+export const CANVAS_REPLY_MAX_TOKENS = 2048;
+
+/** How long a Check's snapshot images are kept. */
+export const SNAPSHOT_RETENTION_DAYS = 30;

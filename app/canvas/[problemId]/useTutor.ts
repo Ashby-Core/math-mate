@@ -1,0 +1,107 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import type { Annotation } from "@/app/queries/annotations";
+import type { CheckIntent } from "@/app/tutor/check";
+import { readFrames } from "@/lib/ndjson";
+import type { WorkEvent } from "@/lib/work";
+import { renderSnapshot } from "./renderSnapshot";
+
+const FAILED = "The Tutor couldn't look just now. Try again.";
+const UNSAVED = "Your Work couldn't be saved yet. Check your connection and try again.";
+
+const post = (url: string, body?: unknown) =>
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+/**
+ * What the Tutor says: the opening greeting, Annotations, and messages that
+ * aren't pinned to anything (a Check it couldn't read, or one that failed).
+ */
+export function useTutor(args: {
+  session: { sessionId: string; annotations: Annotation[] } | null;
+  problem: string;
+  eventsRef: RefObject<WorkEvent[]>;
+  saveAll: () => Promise<boolean>;
+}) {
+  const { session, problem, eventsRef, saveAll } = args;
+  const sessionId = session?.sessionId;
+  const stored = session?.annotations;
+  const [greeting, setGreeting] = useState("");
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [message, setMessage] = useState("");
+  const [checking, setChecking] = useState(false);
+  const greetedRef = useRef<string | null>(null);
+
+  useEffect(() => setAnnotations(stored ?? []), [stored]);
+
+  useEffect(() => {
+    if (!sessionId || greetedRef.current === sessionId) return;
+    greetedRef.current = sessionId;
+    void (async () => {
+      const res = await post(`/api/sessions/${sessionId}/greeting`);
+      if (res.status !== 200 || !res.body) return;
+      for await (const frame of readFrames(res.body)) {
+        if (frame.type === "token") setGreeting((text) => text + frame.text);
+        if (frame.type === "error") setGreeting("");
+      }
+    })().catch((err) => console.error("Error greeting:", err));
+  }, [sessionId]);
+
+  const check = useCallback(
+    async (intent: CheckIntent) => {
+      if (!sessionId) return;
+      setChecking(true);
+      setMessage("");
+      let annotationId: string | null = null;
+      // A note that didn't finish arriving isn't kept, so it isn't shown.
+      const fail = (reason: string) => {
+        setAnnotations((notes) => notes.filter((n) => n.id !== annotationId));
+        setMessage(reason);
+      };
+      try {
+        const uptoSeq = eventsRef.current.at(-1)?.seq ?? 0;
+        const snapshot = renderSnapshot(eventsRef.current, uptoSeq, problem);
+        if (!(await saveAll())) return fail(UNSAVED);
+        const res = await post(`/api/sessions/${sessionId}/check`, {
+          intent,
+          uptoSeq,
+          rendererVersion: snapshot.rendererVersion,
+          tiles: snapshot.tiles.map((t) => t.url.slice(t.url.indexOf(",") + 1)),
+        });
+        if (!res.ok || !res.body) return fail((await res.json()).error ?? FAILED);
+
+        let finished = false;
+        for await (const frame of readFrames(res.body)) {
+          if (frame.type === "meta") {
+            annotationId = frame.annotationId as string | null;
+            const anchoredItemIds = frame.anchoredItemIds as number[];
+            if (annotationId) {
+              const added = { id: annotationId, anchoredItemIds, note: "" };
+              setAnnotations((notes) => [...notes, added]);
+            }
+          } else if (frame.type === "token") {
+            if (!annotationId) setMessage((text) => text + frame.text);
+            else {
+              setAnnotations((notes) =>
+                notes.map((n) =>
+                  n.id === annotationId ? { ...n, note: n.note + frame.text } : n,
+                ),
+              );
+            }
+          } else if (frame.type === "done") finished = true;
+        }
+        if (!finished) fail(FAILED);
+      } catch (err) {
+        console.error("Error checking:", err);
+        fail(FAILED);
+      } finally {
+        setChecking(false);
+      }
+    },
+    [sessionId, problem, eventsRef, saveAll],
+  );
+
+  return { greeting, annotations, message, checking, check };
+}

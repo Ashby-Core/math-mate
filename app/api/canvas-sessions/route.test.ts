@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   createSession: vi.fn(),
   isProblemUnlocked: vi.fn(),
   getWorkBatches: vi.fn(),
+  getAnnotations: vi.fn(),
 }));
 
 vi.mock("@/app/queries/auth", () => ({ requireUserApi: m.requireUserApi }));
@@ -24,6 +25,8 @@ vi.mock("@/app/queries/sessions", () => ({
 }));
 vi.mock("@/app/tutor/problemLock", () => ({ isProblemUnlocked: m.isProblemUnlocked }));
 vi.mock("@/app/queries/workBatches", () => ({ getWorkBatches: m.getWorkBatches }));
+
+vi.mock("@/app/queries/annotations", () => ({ getAnnotations: m.getAnnotations }));
 
 import { POST } from "./route";
 
@@ -55,6 +58,7 @@ beforeEach(() => {
   m.buildProfile.mockResolvedValue({ topicMasteryScores: {}, weaknesses: {} });
   m.createSession.mockResolvedValue({ id: "new" });
   m.getWorkBatches.mockResolvedValue([]);
+  m.getAnnotations.mockResolvedValue([]);
 });
 
 describe("POST /api/canvas-sessions", () => {
@@ -66,6 +70,7 @@ describe("POST /api/canvas-sessions", () => {
       status: "active",
       problem: { id: "p1", questionContent: "What is 3/4 + 1/8?" },
       events: [],
+      annotations: [],
     });
     expect(res.text).not.toContain("7/8");
   });
@@ -84,6 +89,12 @@ describe("POST /api/canvas-sessions", () => {
       ],
     });
     expect(m.createSession).not.toHaveBeenCalled();
+  });
+
+  it("returns the Annotations already on the Work", async () => {
+    const note = { id: "a1", anchoredItemIds: [1], note: "Why?" };
+    m.getAnnotations.mockResolvedValue([note]);
+    expect((await open()).body.annotations).toEqual([note]);
   });
 
   it("resumes the winner of a concurrent create", async () => {

@@ -49,9 +49,10 @@ export function drawProblem(ctx: CanvasRenderingContext2D, problem: string) {
 export function drawStroke(
   ctx: CanvasRenderingContext2D,
   stroke: Pick<Stroke, "points" | "width">,
+  color = "#111",
 ) {
   const [first, ...rest] = stroke.points;
-  ctx.strokeStyle = "#111";
+  ctx.strokeStyle = color;
   ctx.lineWidth = stroke.width;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -61,6 +62,14 @@ export function drawStroke(
   if (rest.length === 0) ctx.lineTo(first.x + 0.1, first.y);
   for (const p of rest) ctx.lineTo(p.x, p.y);
   ctx.stroke();
+}
+
+/** A marker band behind a stroke the Tutor is pointing at. */
+export function drawHighlight(
+  ctx: CanvasRenderingContext2D,
+  stroke: Pick<Stroke, "points" | "width">,
+) {
+  drawStroke(ctx, { points: stroke.points, width: stroke.width + 10 }, "#fde68a");
 }
 
 const TAG_RADIUS = 9;

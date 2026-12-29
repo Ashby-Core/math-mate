@@ -121,6 +121,29 @@ describe("createWorkSync", () => {
   });
 });
 
+describe("createWorkSync flushAll", () => {
+  it("includes an event still being buffered when it was called", async () => {
+    const slow: EventBuffer = {
+      ...buffer,
+      put: async (id, events) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await buffer.put(id, events);
+      },
+    };
+    const s = createWorkSync({ sessionId: "s1", buffer: slow, send });
+    void s.add(range(1, 2));
+    expect(await s.flushAll()).toBe("saved");
+    expect(sent).toEqual([[1, 2]]);
+  });
+
+  it("reports when the Work can't be sent", async () => {
+    reply = offline;
+    const s = sync();
+    await s.add(range(1, 1));
+    expect(await s.flushAll()).toBe("offline");
+  });
+});
+
 describe("loadWork", () => {
   it("shows stored and still-unsent Work together", async () => {
     await buffer.put("s1", encodeEvents(range(2, 3)));

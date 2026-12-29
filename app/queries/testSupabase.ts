@@ -20,6 +20,7 @@ export type Chain = Record<string, ReturnType<typeof vi.fn>> & {
 const METHODS = [
   "select",
   "eq",
+  "is",
   "neq",
   "in",
   "order",
