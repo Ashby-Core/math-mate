@@ -82,17 +82,25 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   // Each note with the box around whatever is left of the strokes it points at.
   const anchored = useMemo(
     () =>
-      annotations.flatMap((note) => {
-        const remaining = strokes.filter((stroke) => note.anchoredItemIds.includes(stroke.id));
-        if (!remaining.length) return [];
-        return [{ ...note, bounds: unionRects(remaining.map(strokeBounds)) }];
-      }),
+      annotations
+        .filter((note) => note.anchoredItemIds.length > 0)
+        // Numbered before erased ones drop out, so a note keeps its number.
+        .map((note, index) => ({ ...note, number: index + 1 }))
+        .flatMap((note) => {
+          const remaining = strokes.filter((stroke) => note.anchoredItemIds.includes(stroke.id));
+          if (!remaining.length) return [];
+          return [{ ...note, bounds: unionRects(remaining.map(strokeBounds)) }];
+        }),
     [annotations, strokes],
   );
   const unanchored = annotations.filter((note) => note.anchoredItemIds.length === 0);
+
+  const [openId, setOpenId] = useState<string | null>(null);
+  const newestId = annotations.at(-1)?.id ?? null;
+  useEffect(() => setOpenId(newestId), [newestId]);
   const highlighted = useMemo(
-    () => new Set(anchored.flatMap((note) => note.anchoredItemIds)),
-    [anchored],
+    () => new Set(anchored.find((note) => note.id === openId)?.anchoredItemIds),
+    [anchored, openId],
   );
 
   const regions = useMemo(
@@ -221,6 +229,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
       redraw();
     }
     if (action === "pan" || readOnly) return;
+    setOpenId(null);
 
     const erasing = tool === "eraser" || (e.buttons & ERASER_BUTTON) !== 0;
     const point = toPoint(e.nativeEvent);
@@ -346,7 +355,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
         )}
       </div>
       <div className="relative">
-        <AnnotationNotes notes={anchored} scale={scale} />
+        <AnnotationNotes notes={anchored} scale={scale} openId={openId} onOpen={setOpenId} />
         <div
           ref={surfaceRef}
           aria-label="Canvas"
