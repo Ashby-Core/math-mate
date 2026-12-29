@@ -7,9 +7,19 @@ export type Point = { x: number; y: number; t: number; p: number };
 export type StrokeTool = "pen" | "touch" | "mouse";
 export type Stroke = { id: number; points: Point[]; width: number; tool: StrokeTool };
 
+/** A typed math expression placed on the Canvas, and the box it is drawn in. */
+export type TypedItem = { id: number; latex: string; x: number; y: number; w: number; h: number };
+
+/** Anything on the Canvas. Strokes and typed math share one sequence of ids. */
+export type WorkItem = Stroke | TypedItem;
+
+export const isTyped = (item: WorkItem): item is TypedItem => "latex" in item;
+
 /** What happened, before the log stamps it with a `seq` and a time. */
 export type WorkAction = (
   | { kind: "stroke_added"; stroke: Stroke }
+  | { kind: "typed_added"; item: TypedItem }
+  /** `strokeIds` holds the ids of whatever was erased, typed math included. */
   | { kind: "stroke_erased"; strokeIds: number[] }
   | { kind: "cleared" }
 ) & {
@@ -22,6 +32,7 @@ export type WorkEvent = WorkAction & { seq: number; t: number };
 /**
  * The compact stored and wire form of one event:
  * `[seq, t, "a", id, width, tool, points, start, undoes?]`
+ * `[seq, t, "t", id, latex, x, y, w, h, undoes?]`
  * `[seq, t, "e", strokeIds, undoes?]`
  * `[seq, t, "c", undoes?]`
  * `points` is flat `[x, y, t, p, …]`: x and y are deltas from the previous
@@ -37,6 +48,9 @@ export const encodedSeq = (e: EncodedEvent) => e[0] as number;
 const TOLERANCE = 0.75;
 
 const TOOLS: StrokeTool[] = ["pen", "touch", "mouse"];
+
+/** The longest typed expression the log accepts, in characters of LaTeX. */
+export const MAX_LATEX_LENGTH = 1000;
 
 /** Distance from `p` to the segment `a`–`b`. */
 export function distanceToSegment(
@@ -77,6 +91,11 @@ function encodeEvent(e: WorkEvent): EncodedEvent {
   const t = Math.round(e.t);
   if (e.kind === "cleared") return [e.seq, t, "c", ...undoes];
   if (e.kind === "stroke_erased") return [e.seq, t, "e", e.strokeIds, ...undoes];
+  if (e.kind === "typed_added") {
+    const { id, latex, x, y, w, h } = e.item;
+    const box = [Math.round(x), Math.round(y), Math.ceil(w), Math.ceil(h)];
+    return [e.seq, t, "t", id, latex, ...box, ...undoes];
+  }
 
   const points = simplify(
     e.stroke.points.map((p) => ({
@@ -129,6 +148,21 @@ function decodeEvent(input: unknown): WorkEvent {
     return { ...base, kind: "stroke_erased", strokeIds: list(rest[0]).map(id), ...undone(rest[1]) };
   }
 
+  if (kind === "t") {
+    const [itemId, latex, x, y, w, h, undoes] = rest;
+    check(typeof latex === "string" && latex.length > 0 && latex.length <= MAX_LATEX_LENGTH);
+    check(int(w) > 0 && int(h) > 0);
+    const item = {
+      id: id(itemId),
+      latex: latex as string,
+      x: int(x),
+      y: int(y),
+      w: int(w),
+      h: int(h),
+    };
+    return { ...base, kind: "typed_added", item, ...undone(undoes) };
+  }
+
   check(kind === "a");
   const [strokeId, width, tool, rawFlat, rawStart, undoes] = rest;
   check(typeof width === "number" && width > 0);
@@ -154,12 +188,28 @@ export function decodeEvents(input: unknown): WorkEvent[] {
   return list(input).map(decodeEvent);
 }
 
-/** The strokes visible after applying every event up to and including `uptoSeq`. */
-export function replay(events: WorkEvent[], uptoSeq = Infinity): Stroke[] {
-  const live = new Map<number, Stroke>();
+/** The id of the item an event puts on the Canvas, if it adds one. */
+function addedId(e: WorkEvent): number | undefined {
+  if (e.kind === "stroke_added") return e.stroke.id;
+  if (e.kind === "typed_added") return e.item.id;
+  return undefined;
+}
+
+/** An id that no item in the log has used. */
+export function nextItemId(events: WorkEvent[]): number {
+  return events.reduce((max, e) => Math.max(max, addedId(e) ?? 0), 0) + 1;
+}
+
+const addAction = (item: WorkItem): WorkAction =>
+  isTyped(item) ? { kind: "typed_added", item } : { kind: "stroke_added", stroke: item };
+
+/** The items visible after applying every event up to and including `uptoSeq`. */
+export function replay(events: WorkEvent[], uptoSeq = Infinity): WorkItem[] {
+  const live = new Map<number, WorkItem>();
   for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
     if (e.seq > uptoSeq) break;
     if (e.kind === "stroke_added") live.set(e.stroke.id, e.stroke);
+    else if (e.kind === "typed_added") live.set(e.item.id, e.item);
     else if (e.kind === "stroke_erased") e.strokeIds.forEach((id) => live.delete(id));
     else live.clear();
   }
@@ -168,7 +218,7 @@ export function replay(events: WorkEvent[], uptoSeq = Infinity): Stroke[] {
 
 /**
  * The new events that reverse the latest action not yet undone, or `[]` when
- * there is nothing to undo. Undoing an erase or a clear re-adds the strokes it
+ * there is nothing to undo. Undoing an erase or a clear re-adds the items it
  * removed; all of the returned events belong to one undo step.
  */
 export function undoActions(events: WorkEvent[]): WorkAction[] {
@@ -180,30 +230,40 @@ export function undoActions(events: WorkEvent[]): WorkAction[] {
 
   for (const e of [...done.values()].reverse()) {
     const undoes = e.seq;
-    if (e.kind === "stroke_added") {
-      return [{ kind: "stroke_erased", strokeIds: [e.stroke.id], undoes }];
+    const added = addedId(e);
+    if (added !== undefined) {
+      return [{ kind: "stroke_erased", strokeIds: [added], undoes }];
     }
     const removed = replay(events, e.seq - 1).filter(
-      (s) => e.kind === "cleared" || e.strokeIds.includes(s.id),
+      (item) => e.kind !== "stroke_erased" || e.strokeIds.includes(item.id),
     );
     if (removed.length) {
-      return removed.map((stroke) => ({ kind: "stroke_added", stroke, undoes }));
+      return removed.map((item) => ({ ...addAction(item), undoes }));
     }
   }
   return [];
 }
 
-/** Ids of the strokes whose path passes within `radius` of a point (the eraser). */
-export function strokesAt(
-  strokes: Stroke[],
+/**
+ * Ids of the items within `radius` of a point (the eraser): a stroke along its
+ * path, typed math anywhere in its box.
+ */
+export function itemsAt(
+  items: WorkItem[],
   at: { x: number; y: number },
   radius: number,
 ): number[] {
-  return strokes
-    .filter((s) =>
-      s.points.some((p, i) => distanceToSegment(at, s.points[i - 1] ?? p, p) <= radius),
-    )
-    .map((s) => s.id);
+  const hit = (item: WorkItem) => {
+    if (!isTyped(item)) {
+      return item.points.some(
+        (p, i) => distanceToSegment(at, item.points[i - 1] ?? p, p) <= radius,
+      );
+    }
+    const dx = Math.max(item.x - at.x, 0, at.x - item.x - item.w);
+    const dy = Math.max(item.y - at.y, 0, at.y - item.y - item.h);
+    return Math.hypot(dx, dy) <= radius;
+  };
+  return items.filter(hit).map((item) => item.id);
 }
 
 /** An inclusive range of `seq` numbers, as covered by one stored batch. */
@@ -221,14 +281,13 @@ export function highestContiguousSeq(ranges: SeqRange[]): number {
 
 /**
  * Renumbers events this device never got to the server so they follow a log
- * that has since been written elsewhere. A new stroke whose id the other
+ * that has since been written elsewhere. A new item whose id the other
  * writer also used gets a fresh one, and later erases and undos follow it.
  */
 export function rebaseUnsent(stored: WorkEvent[], unsent: WorkEvent[]): WorkEvent[] {
-  const addedId = (e: WorkEvent) => (e.kind === "stroke_added" ? e.stroke.id : 0);
   const from = Math.min(...unsent.map((e) => e.seq));
   const theirs = new Set(stored.filter((e) => e.seq >= from).map(addedId));
-  let nextId = Math.max(0, ...[...stored, ...unsent].map(addedId));
+  let nextId = nextItemId([...stored, ...unsent]) - 1;
   const lastSeq = Math.max(0, ...stored.map((e) => e.seq));
 
   const ids = new Map<number, number>();
@@ -239,8 +298,9 @@ export function rebaseUnsent(stored: WorkEvent[], unsent: WorkEvent[]): WorkEven
     .sort((a, b) => a.seq - b.seq)
     .map((e, i) => {
       seqs.set(e.seq, lastSeq + i + 1);
-      if (e.kind === "stroke_added" && e.undoes === undefined && theirs.has(e.stroke.id)) {
-        ids.set(e.stroke.id, ++nextId);
+      const added = addedId(e);
+      if (added !== undefined && e.undoes === undefined && theirs.has(added)) {
+        ids.set(added, ++nextId);
       }
       const moved = {
         ...e,
@@ -249,6 +309,9 @@ export function rebaseUnsent(stored: WorkEvent[], unsent: WorkEvent[]): WorkEven
       };
       if (moved.kind === "stroke_added") {
         return { ...moved, stroke: { ...moved.stroke, id: idOf(moved.stroke.id) } };
+      }
+      if (moved.kind === "typed_added") {
+        return { ...moved, item: { ...moved.item, id: idOf(moved.item.id) } };
       }
       if (moved.kind === "stroke_erased") {
         return { ...moved, strokeIds: moved.strokeIds.map(idOf) };
@@ -263,7 +326,7 @@ export function rebaseUnsent(stored: WorkEvent[], unsent: WorkEvent[]): WorkEven
  * tile rules or the image limits, so a stored (Session, seq, version) still
  * names one exact image.
  */
-export const RENDERER_VERSION = 1;
+export const RENDERER_VERSION = 2;
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -301,6 +364,18 @@ export function unionRects(rects: Rect[]): Rect {
     h: Math.max(...rects.map((r) => r.y + r.h)) - y,
   };
 }
+
+export function itemBounds(item: WorkItem): Rect {
+  if (!isTyped(item)) return strokeBounds(item);
+  const { x, y, w, h } = item;
+  return { x, y, w, h };
+}
+
+/**
+ * The height typed characters count as, since a typed item's box (a fraction,
+ * say) can be several characters tall.
+ */
+const TYPED_CHARACTER_HEIGHT = 20;
 
 type Item = { id: number; bounds: Rect; inkHeight: number; flat: boolean };
 
@@ -368,11 +443,11 @@ function readingOrder(regions: Omit<Region, "number">[]): Omit<Region, "number">
   return lines.flatMap((line) => line.sort((a, b) => a.bounds.x - b.bounds.x));
 }
 
-export function clusterRegions(strokes: Stroke[]): Region[] {
-  const items = strokes.map((s) => {
-    const bounds = strokeBounds(s);
-    const inkHeight = bounds.h - s.width;
-    return { id: s.id, bounds, inkHeight, flat: inkHeight < FLAT };
+export function clusterRegions(work: WorkItem[]): Region[] {
+  const items = work.map((item) => {
+    const bounds = itemBounds(item);
+    const inkHeight = isTyped(item) ? TYPED_CHARACTER_HEIGHT : bounds.h - item.width;
+    return { id: item.id, bounds, inkHeight, flat: inkHeight < FLAT };
   });
   const height = characterHeight(items);
   const groups = merge(items, height).flatMap((group) => {

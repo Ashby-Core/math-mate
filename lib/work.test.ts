@@ -5,13 +5,16 @@ import {
   decodeEvents,
   encodeEvents,
   highestContiguousSeq,
+  itemsAt,
+  nextItemId,
   rebaseUnsent,
   replay,
-  strokesAt,
   undoActions,
   type Point,
   type Stroke,
+  type TypedItem,
   type WorkAction,
+  type WorkItem,
   type WorkEvent,
 } from "./work";
 
@@ -74,8 +77,31 @@ describe("encodeEvents / decodeEvents", () => {
     expect(decodeEvents(encodeEvents([dot]))).toEqual([dot]);
   });
 
+  it("round-trips typed math exactly, with and without an undo", () => {
+    const added: WorkEvent[] = [
+      { seq: 1, t: 10, kind: "typed_added", item: typed(1) },
+      { seq: 2, t: 20, kind: "typed_added", item: typed(1), undoes: 1 },
+    ];
+    expect(decodeEvents(JSON.parse(JSON.stringify(encodeEvents(added))))).toEqual(added);
+  });
+
+  it("stores a typed item's box as integers that still cover it", () => {
+    const event: WorkEvent = {
+      seq: 1,
+      t: 10,
+      kind: "typed_added",
+      item: typed(1, 10.4, 20.6, 30.2, 40.7),
+    };
+    expect(decodeEvents(encodeEvents([event]))[0]).toMatchObject({
+      item: { x: 10, y: 21, w: 31, h: 41 },
+    });
+  });
+
   it.each([
     ["not an array", {}],
+    ["typed math with no LaTeX", [[1, 0, "t", 1, "", 0, 0, 10, 10]]],
+    ["typed math with overlong LaTeX", [[1, 0, "t", 1, "x".repeat(1001), 0, 0, 10, 10]]],
+    ["typed math with no size", [[1, 0, "t", 1, "x", 0, 0, 0, 10]]],
     ["an unknown kind", [[1, 0, "x"]]],
     ["a fractional coordinate", [[1, 0, "a", 1, 2.5, "pen", [1.5, 1, 0, 50]]]],
     ["a ragged point list", [[1, 0, "a", 1, 2.5, "pen", [1, 1, 0]]]],
@@ -101,7 +127,18 @@ const add = (id: number): WorkAction => ({ kind: "stroke_added", stroke: stroke(
 const erase = (...strokeIds: number[]): WorkAction => ({ kind: "stroke_erased", strokeIds });
 const clear: WorkAction = { kind: "cleared" };
 
-const ids = (strokes: Stroke[]) => strokes.map((s) => s.id).sort();
+const typed = (id: number, x = 100, y = 100, w = 80, h = 30): TypedItem => ({
+  id,
+  latex: "x=\\frac{1}{2}",
+  x,
+  y,
+  w,
+  h,
+});
+
+const type = (id: number): WorkAction => ({ kind: "typed_added", item: typed(id) });
+
+const ids = (items: WorkItem[]) => items.map((item) => item.id).sort();
 
 /** Appends one undo step to the log. */
 function undo(events: WorkEvent[]): WorkEvent[] {
@@ -154,10 +191,53 @@ describe("undoActions", () => {
   });
 });
 
-describe("strokesAt", () => {
+describe("typed math in the log", () => {
+  const events = log(add(1), type(2), erase(2), type(3), clear, type(4));
+
+  it.each([
+    [2, [1, 2]],
+    [3, [1]],
+    [4, [1, 3]],
+    [5, []],
+    [6, [4]],
+  ])("is replayed, erased and cleared like ink at seq %i", (seq, expected) => {
+    expect(ids(replay(events, seq))).toEqual(expected);
+  });
+
+  it("is taken back by undo, and restored when undo reverses an erase or a clear", () => {
+    expect(ids(replay(undo(log(add(1), type(2)))))).toEqual([1]);
+    const restored = undo(log(add(1), type(2), erase(1, 2)));
+    expect(replay(restored)).toEqual([stroke(1), typed(2)]);
+    expect(replay(undo(log(type(2), clear)))).toEqual([typed(2)]);
+  });
+
+  it("shares ids with strokes", () => {
+    expect(nextItemId(log(add(1), type(2), erase(2)))).toBe(3);
+    expect(nextItemId([])).toBe(1);
+  });
+
+  it("gets a fresh id when another device used the same one", () => {
+    const stored = log(add(1), type(2));
+    const unsent: WorkEvent[] = [
+      { ...type(2), seq: 2, t: 5 },
+      { ...erase(2), seq: 3, t: 6 },
+    ];
+    const merged = [...stored, ...rebaseUnsent(stored, unsent)];
+    expect(ids(replay(merged, 3))).toEqual([1, 2, 3]);
+    expect(ids(replay(merged))).toEqual([1, 2]);
+  });
+});
+
+describe("itemsAt", () => {
   it("hits a stroke anywhere along its path, not only at its points", () => {
-    expect(strokesAt([stroke(1), stroke(2)], { x: 125, y: 8 }, 10)).toEqual([1]);
-    expect(strokesAt([stroke(1)], { x: 125, y: 20 }, 10)).toEqual([]);
+    expect(itemsAt([stroke(1), stroke(2)], { x: 125, y: 8 }, 10)).toEqual([1]);
+    expect(itemsAt([stroke(1)], { x: 125, y: 20 }, 10)).toEqual([]);
+  });
+
+  it("hits typed math anywhere in or near its box", () => {
+    expect(itemsAt([typed(1)], { x: 140, y: 115 }, 10)).toEqual([1]);
+    expect(itemsAt([typed(1)], { x: 186, y: 115 }, 10)).toEqual([1]);
+    expect(itemsAt([typed(1)], { x: 195, y: 115 }, 10)).toEqual([]);
   });
 });
 
@@ -190,7 +270,7 @@ describe("rebaseUnsent", () => {
 
   it("keeps both devices' strokes apart, and erases and undo still point at the same ones", () => {
     const seen = replay(merged, 4);
-    expect(seen.map((s) => [s.id, s.points[0].x])).toEqual([
+    expect((seen as Stroke[]).map((s) => [s.id, s.points[0].x])).toEqual([
       [1, 100],
       [2, 200],
       [3, 300],
@@ -324,5 +404,32 @@ describe("clusterRegions", () => {
 
   it("has no Regions on a blank Canvas", () => {
     expect(clusterRegions([])).toEqual([]);
+  });
+});
+
+describe("clusterRegions with typed math", () => {
+  const itemIds = (items: WorkItem[]) => clusterRegions(items).map((r) => r.itemIds);
+
+  it("bounds a typed item by its box", () => {
+    expect(clusterRegions([typed(1, 100, 200, 80, 30)])).toEqual([
+      { number: 1, itemIds: [1], bounds: { x: 100, y: 200, w: 80, h: 30 } },
+    ]);
+  });
+
+  it("keeps typed lines apart and numbers them top to bottom", () => {
+    expect(itemIds([typed(1, 100, 150), typed(2, 100, 100)])).toEqual([[2], [1]]);
+  });
+
+  it("groups typed items placed side by side", () => {
+    expect(itemIds([typed(1, 100, 100), typed(2, 190, 100)])).toEqual([[1, 2]]);
+  });
+
+  it("does not let a tall typed fraction widen the gap between lines", () => {
+    const fraction = typed(1, 100, 100, 40, 90);
+    expect(itemIds([fraction, typed(2, 100, 204)])).toEqual([[1], [2]]);
+  });
+
+  it("groups typed math with ink written right beside it", () => {
+    expect(itemIds([typed(1, 100, 100), mark(2, 190, 100, 18, 30)])).toEqual([[1, 2]]);
   });
 });

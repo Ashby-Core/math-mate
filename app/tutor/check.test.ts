@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Problem, StudentProfile } from "@/app/types";
 import { getAnnotations, insertAnnotation, setAnnotationNote } from "@/app/queries/annotations";
 import { insertCheck, uploadSnapshot } from "@/app/queries/checks";
+import { RENDERER_VERSION } from "@/lib/work";
 import { UNREADABLE_MESSAGE, handleCheck, type CheckJudgment } from "./check";
 
 vi.mock("@/app/queries/annotations", () => ({
@@ -164,7 +165,7 @@ describe("handleCheck — persistence", () => {
       sessionId: "s1",
       studentId: "u1",
       seq: 7,
-      rendererVersion: 1,
+      rendererVersion: RENDERER_VERSION,
       intent: "stuck",
       judgment: judgment(),
       model: "claude-sonnet-5-6",

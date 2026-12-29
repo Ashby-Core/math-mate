@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
-import { encodeEvents } from "@/lib/work";
+import { encodeEvents, RENDERER_VERSION } from "@/lib/work";
 
 const m = vi.hoisted(() => ({
   requireUserApi: vi.fn(),
@@ -47,7 +47,7 @@ const stroke = (seq: number, y: number) => ({
 const body = (over = {}) => ({
   intent: "verify",
   uptoSeq: 2,
-  rendererVersion: 1,
+  rendererVersion: RENDERER_VERSION,
   tiles: ["iVBORw0KGgo="],
   ...over,
 });
