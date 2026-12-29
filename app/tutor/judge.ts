@@ -1,6 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { JUDGE_MODEL } from "./constants";
+import type { ThreadMessage } from "@/app/queries/threads";
+import {
+  CANVAS_EFFORT,
+  CANVAS_JUDGE_MAX_TOKENS,
+  CANVAS_JUDGE_MODEL,
+  JUDGE_MODEL,
+} from "./constants";
 import type { GapEntry, Phase } from "./stateMachine";
+import { createStructured } from "./structuredCall";
 
 // Per-turn correctness judge (TS-3). A cheap Haiku classifier that decides, from
 // the conversation so far, whether the student's latest message is an attempt to
@@ -62,20 +69,19 @@ const JUDGE_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-function judgeSystemPrompt(args: JudgeArgs): string {
-  if (args.phase === "gap_check") {
-    return `You are a strict grader inside a math tutoring system. Read the conversation and judge ONLY the student's most recent message against the question the tutor just asked.
+const gapCheckPrompt = (topicName: string | undefined) =>
+  `You are a strict grader inside a math tutoring system. Read the conversation and judge ONLY the student's most recent message against the question the tutor just asked.
 
-The student is answering a follow-up question about the prerequisite topic "${
-      args.currentGap?.name ?? "(unknown topic)"
-    }".
+The student is answering a follow-up question about the prerequisite topic "${topicName ?? "(unknown topic)"}".
 
 Decide two things:
 - isAttempt: did the student actually try to answer that question? A clarifying question, "I don't get it", or off-topic chatter is NOT an attempt.
 - correct: if it is an attempt, is the answer correct? Judge mathematical equivalence, not exact text — e.g. 7/8, 0.875, and "seven eighths" are all equal.
 
 Respond using the required structured format only.`;
-  }
+
+function judgeSystemPrompt(args: JudgeArgs): string {
+  if (args.phase === "gap_check") return gapCheckPrompt(args.currentGap?.name);
 
   // solve: the tutor scaffolds the student step by step (e.g. one arithmetic
   // step at a time) before they reach the problem's actual final answer.
@@ -154,4 +160,45 @@ export async function judgeTurn(args: JudgeArgs): Promise<JudgeResult> {
   } catch {
     return { isAttempt: false, correct: false };
   }
+}
+
+/**
+ * Judges a Student's Thread reply against a Gap's practice question. A refused
+ * or unusable judgment reads as no attempt; API failures throw.
+ */
+export async function judgePracticeAnswer(
+  anthropic: Anthropic,
+  input: {
+    topicName: string;
+    /** The Tutor's note that asked the question. */
+    question: string;
+    /** The Thread so far, oldest first. */
+    thread: Pick<ThreadMessage, "author" | "body">[];
+    answer: string;
+  },
+): Promise<Pick<JudgeResult, "isAttempt" | "correct">> {
+  const { topicName, question, thread, answer } = input;
+  const result = await createStructured(anthropic, {
+    model: CANVAS_JUDGE_MODEL,
+    max_tokens: CANVAS_JUDGE_MAX_TOKENS,
+    output_config: {
+      effort: CANVAS_EFFORT,
+      format: { type: "json_schema", schema: JUDGE_SCHEMA },
+    },
+    system: `${gapCheckPrompt(topicName)}
+
+The question is the practice question in your first message; anything you said after it is a hint toward it.`,
+    messages: [
+      { role: "user", content: "Ask me a practice question." },
+      { role: "assistant", content: question },
+      ...thread.map(({ author, body }) => ({
+        role: author === "tutor" ? ("assistant" as const) : ("user" as const),
+        content: body,
+      })),
+      { role: "user", content: answer },
+    ],
+  });
+  const verdict = result.ok ? (result.value as Partial<JudgeResult> | null) : null;
+  const isAttempt = verdict?.isAttempt === true;
+  return { isAttempt, correct: isAttempt && verdict?.correct === true };
 }

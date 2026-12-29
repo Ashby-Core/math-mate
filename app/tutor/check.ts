@@ -19,6 +19,7 @@ import {
   readBackQuestion,
   RETENTION_POLICY,
 } from "./constants";
+import { settleGapAfterCheck } from "./gapExploration";
 import { resolvePrerequisites } from "./gaps";
 import { runMisconceptionPipeline } from "./misconceptionPipeline";
 import { streamTutorText } from "./replyStream";
@@ -113,7 +114,7 @@ function judgingBlocks(profile: StudentProfile, problem: Problem): string[] {
     return `- ${topic.topicId}: ${topic.name ?? "Unknown topic"}.${misconceptions}`;
   });
   return [
-    `Your task now is to judge a snapshot of the Work, not to reply. The printed Problem is in gray at the top; the Student's handwriting is black, and strokes over the Problem are their Markup of it. Each blue numbered tag marks a Region: a dashed blue box around nearby strokes. Refer to the Work only by Region number. A tall snapshot is split into several images, top to bottom.
+    `Your task now is to judge a snapshot of the Work, not to reply. The printed Problem is in gray at the top; the Student's Work, handwritten or typed, is black, and strokes over the Problem are their Markup of it. Each blue numbered tag marks a Region: a dashed blue box around nearby strokes. Refer to the Work only by Region number. A tall snapshot is split into several images, top to bottom.
 
 Transcribe faithfully, without silently correcting anything. If what you need to judge can't be read, the verdict is "unreadable". A Markup that misreads what is given or asked is a mistake. Otherwise the verdict is "mistake" if any step is wrong, "on_track" if the Work is right so far, and "incomplete" if it is right but stops short or there is none.`,
     `## Problem
@@ -251,6 +252,9 @@ Write the note.`;
 }
 
 const NOTE_INSTRUCTION = `Write the note that will be pinned beside one spot in the Student's Work. For "mistake", ask a question about that spot that helps them see the slip. For "on_track", say so briefly and name what they did well. For "incomplete", ask what they would do next. If they are stuck, ask one guiding question from where they stopped.`;
+
+const practiceInstruction = (topicName: string) =>
+  `Write the note that will be pinned beside one spot in the Student's Work. Their slip there seems to come from ${topicName}, which they find hard. In one short sentence point at that spot, then ask one short practice question on ${topicName} that they can answer in a few words by replying to you. Make up its numbers so they differ from the Problem's; this question is the one place you may write something the Student hasn't. Do not answer it, and do not do any step of the Problem.`;
 
 export async function* onlyMessage(message: string) {
   yield message;
@@ -429,7 +433,20 @@ export async function handleCheck(
   });
   if (!id) throw new Error("Could not save the Annotation");
 
-  const reply = streamTutorText(anthropic, NOTE_INSTRUCTION, replyContent(problem, intent, judgment));
+  const openedGap = await settleGapAfterCheck(supabase, {
+    sessionId,
+    annotationId: id,
+    profile,
+    problem,
+    judgment,
+    regions,
+    notes,
+  });
+  const reply = streamTutorText(
+    anthropic,
+    openedGap ? practiceInstruction(openedGap.topicName) : NOTE_INSTRUCTION,
+    replyContent(problem, intent, judgment),
+  );
   return {
     annotation: { id, anchoredItemIds },
     readBack: null,

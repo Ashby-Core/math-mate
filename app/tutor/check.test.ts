@@ -5,13 +5,19 @@ import type { Problem, StudentProfile } from "@/app/types";
 import { getAnnotations, insertAnnotation, setAnnotationNote } from "@/app/queries/annotations";
 import { insertCheck, uploadSnapshot } from "@/app/queries/checks";
 import { setReadBack } from "@/app/queries/finalAnswers";
-import { updateMasteryCounts } from "@/app/queries/masteries";
 import { classifyMisconception, matchWeakness } from "@/app/queries/claude";
+import {
+  getGapExploration,
+  saveGapExploration,
+  type GapExploration,
+} from "@/app/queries/gapExploration";
+import { updateMasteryCounts } from "@/app/queries/masteries";
 import {
   getWeaknessesForTopic,
   incrementWeakness,
   insertWeakness,
 } from "@/app/queries/weaknesses";
+import { RENDERER_VERSION } from "@/lib/work";
 import { UNREADABLE_MESSAGE, handleCheck, type CheckJudgment } from "./check";
 
 vi.mock("@/app/queries/annotations", () => ({
@@ -23,6 +29,10 @@ vi.mock("@/app/queries/checks", () => ({ insertCheck: vi.fn(), uploadSnapshot: v
 vi.mock("@/app/queries/claude", () => ({ classifyMisconception: vi.fn(), matchWeakness: vi.fn() }));
 vi.mock("@/app/queries/finalAnswers", () => ({ setReadBack: vi.fn() }));
 vi.mock("@/app/queries/masteries", () => ({ updateMasteryCounts: vi.fn() }));
+vi.mock("@/app/queries/gapExploration", () => ({
+  getGapExploration: vi.fn(),
+  saveGapExploration: vi.fn(),
+}));
 vi.mock("@/app/queries/weaknesses", () => ({
   getWeaknessesForTopic: vi.fn(),
   incrementWeakness: vi.fn(),
@@ -121,6 +131,8 @@ beforeEach(() => {
   vi.mocked(setAnnotationNote).mockResolvedValue(true);
   vi.mocked(uploadSnapshot).mockResolvedValue(true);
   vi.mocked(setReadBack).mockResolvedValue(true);
+  vi.mocked(getGapExploration).mockResolvedValue({ exploring: null, countedTopicIds: [] });
+  vi.mocked(saveGapExploration).mockResolvedValue(true);
   vi.mocked(classifyMisconception).mockResolvedValue("keeps the sign when moving a term");
   vi.mocked(getWeaknessesForTopic).mockResolvedValue([]);
   vi.mocked(matchWeakness).mockResolvedValue("novel");
@@ -188,7 +200,7 @@ describe("handleCheck — persistence", () => {
       sessionId: "s1",
       studentId: "u1",
       seq: 7,
-      rendererVersion: 1,
+      rendererVersion: RENDERER_VERSION,
       intent: "stuck",
       judgment: judgment(),
       model: "claude-sonnet-5-6",
@@ -423,5 +435,114 @@ describe("handleCheck — reading back a Final Answer", () => {
     const { deps } = makeDeps(answered());
     await read((await check(deps, { intent })).reply);
     expect(updateMasteryCounts).not.toHaveBeenCalled();
+  });
+});
+
+describe("handleCheck — Gaps", () => {
+  const OTHER = "22222222-2222-2222-2222-222222222222";
+  const twoTopics = { ...problem, tops: [TOPIC, OTHER] };
+  const withMastery = (mastery: number | null, other: number | null = 0.2): StudentProfile => ({
+    ...profile,
+    topicMasteryScores: {
+      [TOPIC]: { name: "Linear equations", mastery },
+      [OTHER]: { name: "Fractions", mastery: other },
+    },
+  });
+  const open = { topicId: OTHER, topicName: "Fractions", annotationId: "ann-0" };
+  const exploring = (state: Partial<GapExploration> = {}) => {
+    vi.mocked(getGapExploration).mockResolvedValue({
+      exploring: open,
+      countedTopicIds: [],
+      ...state,
+    });
+    vi.mocked(getAnnotations).mockResolvedValue([
+      { id: "ann-0", anchoredItemIds: [1], note: "What is a half of a half?" },
+    ]);
+  };
+  const run = async (over: Partial<CheckJudgment> = {}, input = {}) => {
+    const fakes = makeDeps(judgment(over));
+    const result = await check(fakes.deps, { problem: twoTopics, profile: withMastery(0.4), ...input });
+    await read(result.reply);
+    return { ...fakes, result };
+  };
+  const savedState = () => vi.mocked(saveGapExploration).mock.calls[0]?.[3];
+  const replyRequest = (stream: ReturnType<typeof makeDeps>["stream"]) =>
+    JSON.stringify(stream.mock.calls[0]);
+
+  it("opens a Gap on a below-threshold linked Topic and asks a practice question", async () => {
+    const { stream } = await run();
+    expect(savedState()).toEqual({
+      exploring: { topicId: TOPIC, topicName: "Linear equations", annotationId: "ann-1" },
+      countedTopicIds: [],
+    });
+    expect(replyRequest(stream)).toContain("practice question on Linear equations");
+  });
+
+  it("settles the Gap before the reply is consumed", async () => {
+    const { deps } = makeDeps();
+    await check(deps);
+    expect(saveGapExploration).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unassessed Topic", null],
+    ["a Topic at the threshold", 0.6],
+    ["a Topic above the threshold", 0.9],
+  ])("never opens a Gap on %s", async (_, mastery) => {
+    const { stream } = await run({}, { profile: withMastery(mastery) });
+    expect(saveGapExploration).not.toHaveBeenCalled();
+    expect(replyRequest(stream)).not.toContain("practice question");
+  });
+
+  it.each([
+    ["without a mistake", { verdict: "incomplete" as const }],
+    ["without a linked Topic", { linkedTopicId: null }],
+  ])("opens no Gap %s", async (_, over) => {
+    await run(over);
+    expect(saveGapExploration).not.toHaveBeenCalled();
+  });
+
+  it("explores only one Gap at a time", async () => {
+    exploring();
+    const { stream } = await run();
+    expect(saveGapExploration).not.toHaveBeenCalled();
+    expect(replyRequest(stream)).not.toContain("practice question");
+  });
+
+  it.each([
+    ["the Student has answered its question", { countedTopicIds: [OTHER] }, {}, {}],
+    ["its note's strokes are erased", {}, {}, { regions: regions.slice(1) }],
+    [
+      "its note never arrived",
+      { exploring: { ...open, annotationId: "lost" } },
+      {},
+      {},
+    ],
+  ])("opens a different Gap once %s", async (_, state, over, input) => {
+    exploring(state);
+    await run(over, input);
+    expect(savedState()?.exploring).toMatchObject({ topicId: TOPIC, annotationId: "ann-1" });
+    expect(savedState()?.countedTopicIds).toEqual("countedTopicIds" in state ? [OTHER] : []);
+  });
+
+  it("closes the Gap once the Work is back on track", async () => {
+    exploring();
+    await run({ verdict: "on_track" });
+    expect(savedState()).toEqual({ exploring: null, countedTopicIds: [] });
+  });
+
+  it("writes no Mastery", async () => {
+    await run();
+    expect(updateMasteryCounts).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["can't be read", () => vi.mocked(getGapExploration).mockResolvedValue(null)],
+    ["can't be saved", () => vi.mocked(saveGapExploration).mockResolvedValue(false)],
+  ])("writes an ordinary note when the Gap state %s", async (_, arrange) => {
+    arrange();
+    const { stream, result } = await run();
+    expect(result.annotation).not.toBeNull();
+    expect(replyRequest(stream)).not.toContain("practice question");
   });
 });
