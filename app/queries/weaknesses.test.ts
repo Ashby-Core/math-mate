@@ -87,6 +87,14 @@ describe("insertWeakness", () => {
     );
   });
 
+  it("records the producing Check", async () => {
+    const { client, chains } = fakeSupabase({ data: weaknessRow, error: null });
+    await insertWeakness(client, "u1", "t1", "x", "check-1");
+    expect(chains[0].insert).toHaveBeenCalledWith(
+      expect.objectContaining({ check_id: "check-1" }),
+    );
+  });
+
   it("returns null on error", async () => {
     const { client } = fakeSupabase({
       data: null,
@@ -113,6 +121,18 @@ describe("incrementWeakness", () => {
     expect(rpc).toHaveBeenCalledWith("increment_weakness", { p_weakness_id: "w1" });
     expect(chains[1].eq).toHaveBeenCalledWith("id", "w1");
     expect(result?.observedCount).toBe(3);
+  });
+
+  it("records the producing Check", async () => {
+    const { client, rpc } = fakeSupabase(
+      { data: [weaknessRow], error: null },
+      { data: weaknessRow, error: null },
+    );
+    await incrementWeakness(client, "w1", "check-1");
+    expect(rpc).toHaveBeenCalledWith("increment_weakness", {
+      p_weakness_id: "w1",
+      p_check_id: "check-1",
+    });
   });
 
   it("returns null when the RPC errors", async () => {
