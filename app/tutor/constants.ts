@@ -34,7 +34,7 @@ export const REPLY_MODEL = "claude-sonnet-5-6";
 export const CANVAS_JUDGE_MODEL = "claude-haiku-5-5";
 
 /**
- * `output_config.effort` for the Check and reply calls. Always set explicitly,
+ * `output_config.effort` for the Canvas tutor's calls. Always set explicitly,
  * since the model's own default is higher. Low keeps a Check within a couple of
  * seconds.
  */
@@ -70,6 +70,9 @@ export const MAX_TILE_CHARS = 5_000_000;
 
 /** Ceiling on a Check's judgment, thinking included; a cost guard. */
 export const CHECK_MAX_TOKENS = 8000;
+
+/** Ceiling on a practice answer's judgment, thinking included. */
+export const CANVAS_JUDGE_MAX_TOKENS = 2048;
 
 /** Ceiling on a streamed Canvas tutor message, thinking included. */
 export const CANVAS_REPLY_MAX_TOKENS = 2048;

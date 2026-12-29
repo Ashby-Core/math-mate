@@ -17,6 +17,7 @@ import {
   CHECK_MODEL,
   RETENTION_POLICY,
 } from "./constants";
+import { settleGapAfterCheck } from "./gapExploration";
 import { resolvePrerequisites } from "./gaps";
 import { runMisconceptionPipeline } from "./misconceptionPipeline";
 import { streamTutorText } from "./replyStream";
@@ -233,6 +234,9 @@ Write the note.`;
 
 const NOTE_INSTRUCTION = `Write the note that will be pinned beside one spot in the Student's Work. For "mistake", ask a question about that spot that helps them see the slip. For "on_track", say so briefly and name what they did well. For "incomplete", ask what they would do next. If they are stuck, ask one guiding question from where they stopped.`;
 
+const practiceInstruction = (topicName: string) =>
+  `Write the note that will be pinned beside one spot in the Student's Work. Their slip there seems to come from ${topicName}, which they find hard. In one short sentence point at that spot, then ask one short practice question on ${topicName} that they can answer in a few words by replying to you. Make up its numbers so they differ from the Problem's; this question is the one place you may write something the Student hasn't. Do not answer it, and do not do any step of the Problem.`;
+
 async function* onlyMessage(message: string) {
   yield message;
 }
@@ -368,7 +372,20 @@ export async function handleCheck(
   });
   if (!id) throw new Error("Could not save the Annotation");
 
-  const reply = streamTutorText(anthropic, NOTE_INSTRUCTION, replyContent(problem, intent, judgment));
+  const openedGap = await settleGapAfterCheck(supabase, {
+    sessionId,
+    annotationId: id,
+    profile,
+    problem,
+    judgment,
+    regions,
+    notes,
+  });
+  const reply = streamTutorText(
+    anthropic,
+    openedGap ? practiceInstruction(openedGap.topicName) : NOTE_INSTRUCTION,
+    replyContent(problem, intent, judgment),
+  );
   return {
     annotation: { id, anchoredItemIds },
     reply: keepNote(supabase, id, reply),
