@@ -32,7 +32,7 @@ const problem = {
   tops: [],
 };
 
-async function send(payload: unknown = { confirm: true }) {
+async function send(payload: unknown = { confirm: true, checkId: "c1" }) {
   const req = new Request("http://localhost/api/sessions/s1/final-answer", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -90,10 +90,12 @@ describe("POST /api/sessions/[id]/final-answer — guards", () => {
 
   it.each([
     ["nothing", {}],
-    ["an unconfirmed confirmation", { confirm: false }],
-    ["both a confirmation and a value", { confirm: true, value: "x = 1" }],
-    ["a blank value", { value: "  " }],
-    ["an overlong value", { value: "1".repeat(201) }],
+    ["an unconfirmed confirmation", { confirm: false, checkId: "c1" }],
+    ["both a confirmation and a value", { confirm: true, value: "x = 1", checkId: "c1" }],
+    ["a blank value", { value: "  ", checkId: "c1" }],
+    ["an overlong value", { value: "1".repeat(201), checkId: "c1" }],
+    ["a confirmation of no particular read-back", { confirm: true }],
+    ["a value for no particular read-back", { value: "x = 1" }],
   ])("400s %s", async (_, payload) => {
     expect((await send(payload)).status).toBe(400);
     expect(m.handleFinalAnswer).not.toHaveBeenCalled();
@@ -107,11 +109,11 @@ describe("POST /api/sessions/[id]/final-answer — guards", () => {
 
 describe("POST /api/sessions/[id]/final-answer — the answer", () => {
   it.each([
-    ["a confirmation", { confirm: true }, null],
-    ["a typed value", { value: " x = 1 " }, "x = 1"],
+    ["a confirmation", { confirm: true, checkId: "c1" }, null],
+    ["a typed value", { value: " x = 1 ", checkId: "c1" }, "x = 1"],
   ])("passes on %s", async (_, payload, typed) => {
     await send(payload);
-    expect(m.handleFinalAnswer.mock.calls[0][1]).toMatchObject({ sessionId: "s1", typed });
+    expect(m.handleFinalAnswer.mock.calls[0][1]).toMatchObject({ sessionId: "s1", checkId: "c1", typed });
   });
 
   it("streams meta, tokens, then done", async () => {
@@ -129,7 +131,7 @@ describe("POST /api/sessions/[id]/final-answer — the answer", () => {
     m.handleFinalAnswer.mockResolvedValue(
       outcome({ status: "active", judgment: { mistakeExplanation: "HIDDEN" } }),
     );
-    const wire = await (await send({ value: "x = 1" })).text();
+    const wire = await (await send({ value: "x = 1", checkId: "c1" })).text();
     expect(wire).not.toContain("SECRET-ANSWER");
     expect(wire).not.toContain("HIDDEN");
   });

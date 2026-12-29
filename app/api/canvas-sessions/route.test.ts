@@ -69,7 +69,7 @@ beforeEach(() => {
 });
 
 describe("POST /api/canvas-sessions", () => {
-  it("returns a read-back still awaiting confirmation, without the Check behind it", async () => {
+  it("returns a read-back still awaiting confirmation, with the Check that read it", async () => {
     m.getResumableSession.mockResolvedValue({ id: "old", status: "active" });
     m.getFinalAnswerState.mockResolvedValue({
       readBack: { checkId: "check-1", value: "x = 7" },
@@ -77,8 +77,10 @@ describe("POST /api/canvas-sessions", () => {
       wrapUp: null,
     });
     const res = await open();
-    expect(res.body).toMatchObject({ readBack: "x = 7", wrapUp: null });
-    expect(res.text).not.toContain("check-1");
+    expect(res.body).toMatchObject({
+      readBack: { checkId: "check-1", value: "x = 7" },
+      wrapUp: null,
+    });
   });
 
   it("returns a completed Session's wrap-up", async () => {

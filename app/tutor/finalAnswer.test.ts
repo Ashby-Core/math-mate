@@ -13,7 +13,7 @@ import { updateMasteryCounts } from "@/app/queries/masteries";
 import { setCompletionSummary } from "@/app/queries/sessions";
 import { getWeaknessesForTopic, insertWeakness } from "@/app/queries/weaknesses";
 import type { CheckJudgment } from "./check";
-import { handleFinalAnswer, UNJUDGED_MESSAGE } from "./finalAnswer";
+import { handleFinalAnswer, STALE_READ_BACK_MESSAGE, UNJUDGED_MESSAGE } from "./finalAnswer";
 
 vi.mock("@/app/queries/annotations", () => ({
   getAnnotations: vi.fn(),
@@ -85,8 +85,11 @@ function makeDeps(judged: boolean | string = true) {
   return { deps: { anthropic, supabase: {} as SupabaseClient }, create, stream };
 }
 
-const confirm = (deps: ReturnType<typeof makeDeps>["deps"], typed: string | null = null) =>
-  handleFinalAnswer(deps, { sessionId: "s1", profile, problem, typed });
+const confirm = (
+  deps: ReturnType<typeof makeDeps>["deps"],
+  typed: string | null = null,
+  checkId = "c1",
+) => handleFinalAnswer(deps, { sessionId: "s1", profile, problem, checkId, typed });
 
 async function read(reply: AsyncIterable<string>) {
   let text = "";
@@ -128,6 +131,19 @@ describe("handleFinalAnswer — what is judged", () => {
     expect(sent).not.toContain("x = 7");
   });
 
+  it.each([
+    ["a confirmation", null],
+    ["a typed value", "x = 1"],
+  ])("rejects %s of a read-back that has been replaced", async (_, typed) => {
+    const { deps, create } = makeDeps();
+    const result = (await confirm(deps, typed, "older-check"))!;
+    expect(result).toMatchObject({ status: "active", readBack: { checkId: "c1", value: "x = 7" } });
+    expect(await read(result.reply)).toBe(STALE_READ_BACK_MESSAGE);
+    expect(create).not.toHaveBeenCalled();
+    expect(settleFinalAnswer).not.toHaveBeenCalled();
+    expect(updateMasteryCounts).not.toHaveBeenCalled();
+  });
+
   it("does nothing when no read-back is awaiting confirmation", async () => {
     vi.mocked(getFinalAnswerState).mockResolvedValue({ readBack: null, judged: false, wrapUp: null });
     const { deps, create } = makeDeps();
@@ -141,7 +157,7 @@ describe("handleFinalAnswer — what is judged", () => {
     async (stopReason) => {
       const { deps } = makeDeps(stopReason);
       const result = (await confirm(deps))!;
-      expect(result).toMatchObject({ status: "active", readBack: "x = 7" });
+      expect(result).toMatchObject({ status: "active", readBack: { checkId: "c1", value: "x = 7" } });
       expect(await read(result.reply)).toBe(UNJUDGED_MESSAGE);
       expect(settleFinalAnswer).not.toHaveBeenCalled();
       expect(updateMasteryCounts).not.toHaveBeenCalled();
@@ -187,6 +203,24 @@ describe("handleFinalAnswer — a correct answer", () => {
     expect(await read(result.reply)).toBe("Nice work.");
     expect(setCompletionSummary).toHaveBeenCalledWith(deps.supabase, "s1", "Nice work.");
   });
+});
+
+describe("handleFinalAnswer — a wrap-up that fails", () => {
+  it.each(["refusal", "max_tokens"])(
+    "leaves the stored fallback in place when the reply stops with %s",
+    async (stopReason) => {
+      const { deps, stream } = makeDeps(true);
+      stream.mockReturnValue({
+        async *[Symbol.asyncIterator]() {
+          yield { type: "content_block_delta", delta: { type: "text_delta", text: "Ni" } };
+        },
+        finalMessage: async () => ({ stop_reason: stopReason }),
+      });
+      const result = (await confirm(deps))!;
+      await expect(read(result.reply)).rejects.toThrow(stopReason);
+      expect(setCompletionSummary).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("handleFinalAnswer — a wrong answer", () => {

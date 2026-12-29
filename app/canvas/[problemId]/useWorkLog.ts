@@ -6,6 +6,7 @@ import {
   type WorkAction,
   type WorkEvent,
 } from "@/lib/work";
+import type { ReadBack } from "@/app/queries/finalAnswers";
 import type { AnnotationWithThread } from "@/app/queries/threads";
 import type { SessionStatus } from "@/app/tutor/stateMachine";
 import {
@@ -45,7 +46,7 @@ type Session = {
   status: SessionStatus;
   problem: { id: string; questionContent: string };
   annotations: AnnotationWithThread[];
-  readBack: string | null;
+  readBack: ReadBack | null;
   wrapUp: string | null;
 };
 

@@ -115,6 +115,9 @@ export const FINAL_ANSWER_REPLIES = {
 export const readBackQuestion = (value: string) =>
   `I read your answer as ${value}, is that right?`;
 
+/** Shown on a completed Session whose own wrap-up never arrived in full. */
+export const WRAP_UP_FALLBACK = "That's the right answer, so this Problem is complete. Well done.";
+
 /** Longest Final Answer a Student can type, in characters. */
 export const MAX_FINAL_ANSWER_CHARS = 200;
 

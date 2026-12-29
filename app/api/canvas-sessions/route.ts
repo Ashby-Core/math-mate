@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
         ...annotation,
         thread: (messages ?? []).filter((message) => message.annotationId === annotation.id),
       })),
-      readBack: completed ? null : (finalAnswer?.readBack?.value ?? null),
+      readBack: completed ? null : (finalAnswer?.readBack ?? null),
       wrapUp: completed ? (finalAnswer?.wrapUp ?? null) : null,
     }),
   );

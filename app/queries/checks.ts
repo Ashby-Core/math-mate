@@ -66,24 +66,31 @@ export async function uploadSnapshot(
   return true;
 }
 
+/** The judgment in a one-row `checks` result, or null if there is none. */
+function judgmentFrom(
+  { data, error }: { data: { judgment: unknown } | null; error: { message: string } | null },
+  failure: string,
+): CheckJudgment | null {
+  if (error) {
+    console.error(failure, error.message);
+    return null;
+  }
+  return (data?.judgment as CheckJudgment | undefined) ?? null;
+}
+
 /** What the Session's most recent Check found; null without one, or on error. */
 export async function getLatestJudgment(
   supabase: SupabaseClient,
   sessionId: string,
 ): Promise<CheckJudgment | null> {
-  const { data, error } = await supabase
+  const result = await supabase
     .from("checks")
     .select("judgment")
     .eq("session_id", sessionId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-
-  if (error) {
-    console.error("Error fetching the latest judgment:", error.message);
-    return null;
-  }
-  return (data?.judgment as CheckJudgment | undefined) ?? null;
+  return judgmentFrom(result, "Error fetching the latest judgment:");
 }
 
 /** One Check's judgment, or null if it can't be read. */
@@ -91,17 +98,8 @@ export async function getJudgment(
   supabase: SupabaseClient,
   checkId: string,
 ): Promise<CheckJudgment | null> {
-  const { data, error } = await supabase
-    .from("checks")
-    .select("judgment")
-    .eq("id", checkId)
-    .maybeSingle();
-
-  if (error) {
-    console.error("Error fetching the judgment:", error.message);
-    return null;
-  }
-  return (data?.judgment as CheckJudgment | undefined) ?? null;
+  const result = await supabase.from("checks").select("judgment").eq("id", checkId).maybeSingle();
+  return judgmentFrom(result, "Error fetching the judgment:");
 }
 
 export type CheckSnapshot = { checkId: string; folder: string };

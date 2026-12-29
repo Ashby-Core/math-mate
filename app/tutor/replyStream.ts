@@ -3,6 +3,24 @@ import { canvasSystem } from "./canvasPrompt";
 import { CANVAS_EFFORT, CANVAS_REPLY_MAX_TOKENS, REPLY_MODEL } from "./constants";
 import { refusalFallbacks } from "./structuredCall";
 
+/** A reply of fixed words, for when no model writes one. */
+export async function* onlyMessage(message: string) {
+  yield message;
+}
+
+/** Passes the reply through, saving the whole of it once it has all arrived. */
+export async function* saveWhenComplete(
+  reply: AsyncIterable<string>,
+  save: (text: string) => Promise<unknown>,
+) {
+  let text = "";
+  for await (const chunk of reply) {
+    text += chunk;
+    yield chunk;
+  }
+  await save(text);
+}
+
 /**
  * Streams one Tutor message as text. The request is made when the first chunk
  * is asked for. Throws if the message is refused or cut off, since what arrived

@@ -1,28 +1,28 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { requireUserApi } from "@/app/queries/auth";
 import { getProblemById } from "@/app/queries/problems";
 import { buildProfile } from "@/app/queries/profile";
-import { getSessionById } from "@/app/queries/sessions";
 import { getAnthropic } from "@/app/tutor/anthropic";
 import { MAX_FINAL_ANSWER_CHARS } from "@/app/tutor/constants";
 import { handleFinalAnswer } from "@/app/tutor/finalAnswer";
 import { toFinalAnswerMeta } from "@/app/tutor/responseShape";
 import { ndjsonResponse } from "@/lib/ndjson";
+import { error, openActiveSession } from "../activeSession";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const error = (status: number, message: string) =>
-  NextResponse.json({ error: message }, { status });
-
-/** Exactly one of `confirm: true` or a typed `value`. */
-function parseBody(body: unknown): { typed: string | null } | null {
-  const { confirm, value } = (body ?? {}) as Record<string, unknown>;
+/**
+ * The read-back being answered, with exactly one of `confirm: true` or a typed
+ * `value`.
+ */
+function parseBody(body: unknown): { checkId: string; typed: string | null } | null {
+  const { checkId, confirm, value } = (body ?? {}) as Record<string, unknown>;
+  if (typeof checkId !== "string" || !checkId) return null;
   if (confirm !== undefined) {
-    return confirm === true && value === undefined ? { typed: null } : null;
+    return confirm === true && value === undefined ? { checkId, typed: null } : null;
   }
   const typed = typeof value === "string" ? value.trim() : "";
-  return typed && typed.length <= MAX_FINAL_ANSWER_CHARS ? { typed } : null;
+  return typed && typed.length <= MAX_FINAL_ANSWER_CHARS ? { checkId, typed } : null;
 }
 
 /**
@@ -30,20 +30,9 @@ function parseBody(body: unknown): { typed: string | null } | null {
  * the Tutor's response to it streams back.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  if (process.env.NODE_ENV === "production") return error(404, "Not found");
-  const { id: sessionId } = await params;
-
-  const auth = await requireUserApi();
-  if (!auth) return error(401, "Unauthorized");
-  const { supabase, user } = auth;
-
-  const body = parseBody(await req.json().catch(() => null));
-  if (!body) return error(400, "Invalid Final Answer");
-
-  const session = await getSessionById(supabase, sessionId);
-  if (!session) return error(404, "Session not found");
-  if (session.studentId !== user.id) return error(403, "Forbidden");
-  if (session.status !== "active") return error(409, "Session is not active");
+  const opened = await openActiveSession(req, params, parseBody, "Invalid Final Answer");
+  if (opened instanceof NextResponse) return opened;
+  const { supabase, user, body, sessionId, session } = opened;
 
   const found = await getProblemById(supabase, session.problemId);
   if (!found) return error(404, "Problem not found");
@@ -55,6 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         sessionId,
         profile: await buildProfile(supabase, user.id, found.courseId),
         problem: found.problem,
+        checkId: body.checkId,
         typed: body.typed,
       },
     );

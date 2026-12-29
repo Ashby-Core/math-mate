@@ -11,6 +11,7 @@ import type { Region } from "@/lib/work";
 import { updateMasteryCounts } from "@/app/queries/masteries";
 import type { CheckJudgment } from "./check";
 import { resolvePrerequisites } from "./gaps";
+import type { AnswerVerdict } from "./judge";
 
 // The life of a Gap: opened by a Check, answered in its Thread, closed by a
 // correct answer or by the Thread moving on. At most one is explored at a time.
@@ -23,10 +24,9 @@ type CheckOutcome = {
 };
 
 /** Whether this Check shows the Student has left the Gap's Thread behind. */
-function threadMovedOn(state: GapExploration, gap: ExploredGap, check: CheckOutcome): boolean {
+function threadMovedOn(gap: ExploredGap, check: CheckOutcome): boolean {
   const { judgment, regions, notes } = check;
   if (judgment.verdict === "on_track") return true;
-  if (state.countedTopicIds.includes(gap.topicId)) return true;
   if (!notes) return false;
   const note = notes.find(({ id }) => id === gap.annotationId);
   // A note that never arrived has no Thread to answer in.
@@ -54,7 +54,7 @@ export async function settleGapAfterCheck(
   if (!state) return null;
 
   const { exploring } = state;
-  const stillExploring = exploring && !threadMovedOn(state, exploring, input) ? exploring : null;
+  const stillExploring = exploring && !threadMovedOn(exploring, input) ? exploring : null;
 
   let opened: ExploredGap | null = null;
   if (!stillExploring && judgment.verdict === "mistake") {
@@ -84,7 +84,7 @@ export async function settleGapAfterReply(
     annotationId: string;
     state: GapExploration;
     /** The judgment of the reply, if it was judged. */
-    answer: { isAttempt: boolean; correct: boolean } | null;
+    answer: AnswerVerdict | null;
     goingToFixWork: boolean;
   },
 ): Promise<void> {

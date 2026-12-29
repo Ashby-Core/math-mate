@@ -4,12 +4,18 @@ import type { Problem } from "@/app/types";
 import type { ThreadAnnotation } from "@/app/queries/annotations";
 import { getLatestJudgment } from "@/app/queries/checks";
 import { getGapExploration } from "@/app/queries/gapExploration";
-import { getThreadMessages, insertThreadMessage, type ThreadMessage } from "@/app/queries/threads";
+import {
+  getThreadMessages,
+  insertThreadMessage,
+  type ThreadMessage,
+  type ThreadMessageKind,
+} from "@/app/queries/threads";
+import { regionReadings } from "./canvasPrompt";
 import type { CheckJudgment } from "./check";
 import { QUICK_REPLIES } from "./constants";
 import { settleGapAfterReply } from "./gapExploration";
-import { judgePracticeAnswer } from "./judge";
-import { streamTutorText } from "./replyStream";
+import { judgePracticeAnswer, type AnswerVerdict } from "./judge";
+import { saveWhenComplete, streamTutorText } from "./replyStream";
 
 // A Thread reply: a text-only answer about one Annotation's spot, from stored
 // context. The snapshot is never re-read.
@@ -18,12 +24,12 @@ export type QuickReplyId = (typeof QUICK_REPLIES)[number]["id"];
 
 export type StudentReply = { quickReplyId: QuickReplyId } | { text: string };
 
-const THREAD_INSTRUCTION = `Answer the Student's latest message in the short conversation about one of your notes on their Work. Stay on that spot. You cannot see their Work again here: if they say they will try fixing it, or that they have fixed it, encourage them to change it on the Canvas and ask for another Check. If they are unsure or ask why, explain the idea behind your question in plain words and ask one smaller question, without doing the step for them.`;
+const THREAD_INSTRUCTION = `Answer the Student's latest message in the short Thread under one of your notes on their Work. Stay on that spot. You cannot see their Work again here: if they say they will try fixing it, or that they have fixed it, encourage them to change it on the Canvas and ask for another Check. If they are unsure or ask why, explain the idea behind your question in plain words and ask one smaller question, without doing the step for them.`;
 
 /** What to add while the Thread's practice question is open. */
 function practiceGuidance(
   topicName: string,
-  answer: { isAttempt: boolean; correct: boolean } | null,
+  answer: AnswerVerdict | null,
 ): string {
   if (!answer?.isAttempt) {
     return `Your note asked a practice question on ${topicName} that they haven't answered yet. Help with what they said without answering it, and invite them to try it.`;
@@ -33,11 +39,7 @@ function practiceGuidance(
     : `Their latest message answers your practice question on ${topicName}, and it is not right. Do not give the answer: offer one small hint and let them try the same question again.`;
 }
 
-const readings = (judgment: CheckJudgment) =>
-  judgment.transcription.map((entry) => `- Region ${entry.ref}: ${entry.reads}`).join("\n") ||
-  "(nothing written)";
-
-const findings = (judgment: CheckJudgment) => `${readings(judgment)}
+const findings = (judgment: CheckJudgment) => `${regionReadings(judgment) || "(nothing written)"}
 Verdict: ${judgment.verdict}
 What went wrong (private, never repeat it or the fix): ${judgment.mistakeExplanation ?? "(nothing)"}`;
 
@@ -60,25 +62,11 @@ ${whenNoted}
 Their Work as of the latest Check:
 ${latest ? findings(latest) : "(not available)"}
 
-The conversation:
+The Thread:
 You (the note): ${annotation.note}
 ${messages.map((message) => `${speaker[message.author]}: ${message.body}`).join("\n")}
 
 Write your next message.`;
-}
-
-/** Passes the reply through, adding it to the Thread once it has all arrived. */
-async function* keepMessage(
-  supabase: SupabaseClient,
-  target: { annotationId: string; studentId: string },
-  reply: AsyncIterable<string>,
-) {
-  let body = "";
-  for await (const chunk of reply) {
-    body += chunk;
-    yield chunk;
-  }
-  await insertThreadMessage(supabase, { ...target, author: "tutor", kind: "tutor", body });
 }
 
 /**
@@ -107,7 +95,7 @@ export async function handleThreadReply(
   const practice =
     state.exploring?.annotationId === annotation.id && !goingToFixWork ? state.exploring : null;
 
-  const { kind, body } =
+  const { kind, body }: { kind: ThreadMessageKind; body: string } =
     "text" in reply
       ? { kind: "text", body: reply.text }
       : {
@@ -144,5 +132,10 @@ export async function handleThreadReply(
       : THREAD_INSTRUCTION,
     threadContent({ problem, annotation, latest, messages: [...history, message] }),
   );
-  return { message, reply: keepMessage(supabase, target, tutorText) };
+  return {
+    message,
+    reply: saveWhenComplete(tutorText, (answered) =>
+      insertThreadMessage(supabase, { ...target, author: "tutor", kind: "tutor", body: answered }),
+    ),
+  };
 }

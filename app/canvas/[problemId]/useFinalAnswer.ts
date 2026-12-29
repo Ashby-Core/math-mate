@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ReadBack } from "@/app/queries/finalAnswers";
+import { WRAP_UP_FALLBACK } from "@/app/tutor/constants";
 import type { SessionStatus } from "@/app/tutor/stateMachine";
-import { readFrames } from "@/lib/ndjson";
+import { streamPost } from "./streamPost";
 
 const FAILED = "The Tutor couldn't check your answer just now. Try again.";
 const UNSAVED = "Your Work couldn't be saved yet. Check your connection and try again.";
@@ -14,14 +16,14 @@ export function useFinalAnswer(args: {
   session: {
     sessionId: string;
     status: SessionStatus;
-    readBack: string | null;
+    readBack: ReadBack | null;
     wrapUp: string | null;
   } | null;
   saveAll: () => Promise<boolean>;
 }) {
   const { session, saveAll } = args;
   const sessionId = session?.sessionId;
-  const [readBack, setReadBack] = useState<string | null>(null);
+  const [readBack, setReadBack] = useState<ReadBack | null>(null);
   const [response, setResponse] = useState("");
   const [failure, setFailure] = useState("");
   const [completed, setCompleted] = useState(false);
@@ -40,36 +42,33 @@ export function useFinalAnswer(args: {
 
   /** Confirms the read-back, or sends the Student's own typing of the answer. */
   const answer = useCallback(
-    async (body: { confirm: true } | { value: string }) => {
+    async (body: { checkId: string } & ({ confirm: true } | { value: string })) => {
       if (!sessionId) return;
       setAnswering(true);
       clear();
+      let closed = false;
+      // A completed Session can't be tried again, so it shows the fallback instead.
+      const fail = (reason: string) => {
+        setResponse(closed ? WRAP_UP_FALLBACK : "");
+        if (!closed) setFailure(reason);
+      };
       try {
         // A correct answer closes the Session to further Work, so save it first.
-        if (!(await saveAll())) return setFailure(UNSAVED);
-        const res = await fetch(`/api/sessions/${sessionId}/final-answer`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok || !res.body) return setFailure((await res.json()).error ?? FAILED);
-
-        let finished = false;
-        for await (const frame of readFrames(res.body)) {
+        if (!(await saveAll())) return fail(UNSAVED);
+        const url = `/api/sessions/${sessionId}/final-answer`;
+        const outcome = await streamPost(url, body, (frame) => {
           if (frame.type === "meta") {
-            setReadBack(frame.readBack as string | null);
-            setCompleted(frame.status === "completed");
+            closed = frame.status === "completed";
+            setReadBack(frame.readBack as ReadBack | null);
+            setCompleted(closed);
           } else if (frame.type === "token") {
             setResponse((soFar) => soFar + frame.text);
-          } else if (frame.type === "done") finished = true;
-        }
-        if (!finished) {
-          setResponse("");
-          setFailure(FAILED);
-        }
+          }
+        });
+        if (!outcome.finished) fail(outcome.refusal ?? FAILED);
       } catch (err) {
         console.error("Error sending the Final Answer:", err);
-        setFailure(FAILED);
+        fail(FAILED);
       } finally {
         setAnswering(false);
       }

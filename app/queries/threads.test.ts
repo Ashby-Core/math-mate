@@ -30,7 +30,7 @@ describe("insertThreadMessage", () => {
     annotationId: "a1",
     studentId: "u1",
     author: "student" as const,
-    kind: "not_sure",
+    kind: "not_sure" as const,
     body: "I'm not sure",
   };
 

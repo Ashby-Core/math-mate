@@ -1,4 +1,5 @@
 import { SupabaseClient } from "@supabase/supabase-js";
+import type { QuickReplyId } from "@/app/tutor/thread";
 import type { Annotation } from "./annotations";
 
 // `thread_messages` rows: the back-and-forth hanging off one Annotation.
@@ -33,6 +34,9 @@ export async function getThreadMessages(
   }));
 }
 
+/** Typed by the Student, written by the Tutor, or the Quick Reply tapped. */
+export type ThreadMessageKind = "text" | "tutor" | QuickReplyId;
+
 /** Adds one message to a Thread; returns its id, or null. */
 export async function insertThreadMessage(
   supabase: SupabaseClient,
@@ -40,8 +44,7 @@ export async function insertThreadMessage(
     annotationId: string;
     studentId: string;
     author: ThreadAuthor;
-    /** "text", "tutor", or the id of the Quick Reply tapped. */
-    kind: string;
+    kind: ThreadMessageKind;
     body: string;
   },
 ): Promise<string | null> {

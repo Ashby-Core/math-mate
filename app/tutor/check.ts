@@ -8,7 +8,7 @@ import {
   type Annotation,
 } from "@/app/queries/annotations";
 import { insertCheck, uploadSnapshot } from "@/app/queries/checks";
-import { setReadBack } from "@/app/queries/finalAnswers";
+import { setReadBack, type ReadBack } from "@/app/queries/finalAnswers";
 import { RENDERER_VERSION, type Region } from "@/lib/work";
 import { canvasSystem } from "./canvasPrompt";
 import {
@@ -22,7 +22,7 @@ import {
 import { settleGapAfterCheck } from "./gapExploration";
 import { resolvePrerequisites } from "./gaps";
 import { runMisconceptionPipeline } from "./misconceptionPipeline";
-import { streamTutorText } from "./replyStream";
+import { onlyMessage, saveWhenComplete, streamTutorText } from "./replyStream";
 import { createStructured } from "./structuredCall";
 
 // A Check: one vision judgment of the Student's Work, all state settled, then a
@@ -256,24 +256,6 @@ const NOTE_INSTRUCTION = `Write the note that will be pinned beside one spot in 
 const practiceInstruction = (topicName: string) =>
   `Write the note that will be pinned beside one spot in the Student's Work. Their slip there seems to come from ${topicName}, which they find hard. In one short sentence point at that spot, then ask one short practice question on ${topicName} that they can answer in a few words by replying to you. Make up its numbers so they differ from the Problem's; this question is the one place you may write something the Student hasn't. Do not answer it, and do not do any step of the Problem.`;
 
-export async function* onlyMessage(message: string) {
-  yield message;
-}
-
-/** Passes the reply through, saving it on the Annotation once it has all arrived. */
-async function* keepNote(
-  supabase: SupabaseClient,
-  annotationId: string,
-  reply: AsyncIterable<string>,
-) {
-  let note = "";
-  for await (const chunk of reply) {
-    note += chunk;
-    yield chunk;
-  }
-  await setAnnotationNote(supabase, annotationId, note);
-}
-
 async function judge(
   anthropic: Anthropic,
   input: {
@@ -323,6 +305,22 @@ function readFinalAnswer({ verdict, finalAnswerRead }: CheckJudgment): string | 
   return verdict === "unreadable" || !value || value === "[unreadable]" ? null : value;
 }
 
+/** A Check that pins no note: the Tutor just says something. */
+function messageOnly(message: string, readBack: ReadBack | null = null): CheckResult {
+  return { annotation: null, readBack, reply: onlyMessage(message), misconceptionPromise: null };
+}
+
+/** Replaces or drops the read-back awaiting confirmation. */
+async function replaceReadBack(
+  supabase: SupabaseClient,
+  sessionId: string,
+  readBack: ReadBack | null,
+) {
+  if (!(await setReadBack(supabase, sessionId, readBack))) {
+    throw new Error("Could not save the read-back");
+  }
+}
+
 /**
  * Holds what was read for the Student to confirm, replacing any earlier
  * read-back. The words are fixed, so no model call is made.
@@ -334,20 +332,16 @@ async function readBackResult(
   judgment: CheckJudgment,
 ): Promise<CheckResult> {
   const value = readFinalAnswer(judgment);
-  const saved = await setReadBack(supabase, sessionId, value ? { checkId, value } : null);
-  if (!saved) throw new Error("Could not save the read-back");
-  const missing = judgment.verdict === "unreadable" ? UNREADABLE_MESSAGE : NO_FINAL_ANSWER_MESSAGE;
-  return {
-    annotation: null,
-    readBack: value,
-    reply: onlyMessage(value ? readBackQuestion(value) : missing),
-    misconceptionPromise: null,
-  };
+  await replaceReadBack(supabase, sessionId, value ? { checkId, value } : null);
+  if (value) return messageOnly(readBackQuestion(value), { checkId, value });
+  return messageOnly(
+    judgment.verdict === "unreadable" ? UNREADABLE_MESSAGE : NO_FINAL_ANSWER_MESSAGE,
+  );
 }
 
 export type CheckResult = {
   /** The Final Answer awaiting confirmation, from a `final_answer` Check. */
-  readBack: string | null;
+  readBack: ReadBack | null;
   /** The Annotation written, or null if this Check produced none. */
   annotation: Pick<Annotation, "id" | "anchoredItemIds"> | null;
   /** The Tutor's words. Consuming it changes no state beyond saving the note. */
@@ -361,7 +355,8 @@ export type CheckResult = {
 
 /**
  * Judges the Work up to `uptoSeq` and records the outcome. A refused or
- * unusable judgment writes nothing. API and database failures throw.
+ * unusable judgment records nothing, though on a `final_answer` Check it drops
+ * the earlier read-back. API and database failures throw.
  */
 export async function handleCheck(
   deps: { anthropic: Anthropic; supabase: SupabaseClient },
@@ -384,12 +379,9 @@ export async function handleCheck(
   const notes = await getAnnotations(supabase, sessionId);
   const judged = await judge(anthropic, { ...input, notes: notes ?? [] });
   if (!judged) {
-    return {
-      annotation: null,
-      readBack: null,
-      reply: onlyMessage(UNREADABLE_MESSAGE),
-      misconceptionPromise: null,
-    };
+    // Otherwise an answer read before this attempt would come back on reload.
+    if (intent === "final_answer") await replaceReadBack(supabase, sessionId, null);
+    return messageOnly(UNREADABLE_MESSAGE);
   }
   const { judgment, message } = judged;
 
@@ -415,14 +407,7 @@ export async function handleCheck(
 
   if (intent === "final_answer") return readBackResult(supabase, sessionId, checkId, judgment);
 
-  if (judgment.verdict === "unreadable") {
-    return {
-      annotation: null,
-      readBack: null,
-      reply: onlyMessage(UNREADABLE_MESSAGE),
-      misconceptionPromise: null,
-    };
-  }
+  if (judgment.verdict === "unreadable") return messageOnly(UNREADABLE_MESSAGE);
 
   const anchoredItemIds = anchorFor(judgment, regions);
   const id = await insertAnnotation(supabase, {
@@ -450,7 +435,7 @@ export async function handleCheck(
   return {
     annotation: { id, anchoredItemIds },
     readBack: null,
-    reply: keepNote(supabase, id, reply),
+    reply: saveWhenComplete(reply, (note) => setAnnotationNote(supabase, id, note)),
     misconceptionPromise: recordMisconception(deps, { checkId, judgment, profile, problem }),
   };
 }
