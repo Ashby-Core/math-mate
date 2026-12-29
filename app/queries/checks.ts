@@ -65,3 +65,23 @@ export async function uploadSnapshot(
   }
   return true;
 }
+
+/** What the Session's most recent Check found; null without one, or on error. */
+export async function getLatestJudgment(
+  supabase: SupabaseClient,
+  sessionId: string,
+): Promise<CheckJudgment | null> {
+  const { data, error } = await supabase
+    .from("checks")
+    .select("judgment")
+    .eq("session_id", sessionId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Error fetching the latest judgment:", error.message);
+    return null;
+  }
+  return (data?.judgment as CheckJudgment | undefined) ?? null;
+}

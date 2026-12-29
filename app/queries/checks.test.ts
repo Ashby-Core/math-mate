@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { insertCheck, uploadSnapshot, type NewCheck } from "./checks";
+import { getLatestJudgment, insertCheck, uploadSnapshot, type NewCheck } from "./checks";
 import { fakeSupabase } from "./testSupabase";
 
 beforeEach(() => {
@@ -56,5 +56,20 @@ describe("uploadSnapshot", () => {
   it("returns false when a tile fails", async () => {
     const { client } = storage({ message: "boom" });
     expect(await uploadSnapshot(client, "u1/s1/c1", ["AAAA"])).toBe(false);
+  });
+});
+
+describe("getLatestJudgment", () => {
+  it("returns the Session's newest judgment", async () => {
+    const { client, chains } = fakeSupabase({ data: { judgment: { verdict: "on_track" } } });
+    expect(await getLatestJudgment(client, "s1")).toEqual({ verdict: "on_track" });
+    expect(chains[0].eq).toHaveBeenCalledWith("session_id", "s1");
+    expect(chains[0].order).toHaveBeenCalledWith("created_at", { ascending: false });
+  });
+
+  it("returns null on error", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = fakeSupabase({ error: { message: "boom" } });
+    expect(await getLatestJudgment(client, "s1")).toBeNull();
   });
 });
