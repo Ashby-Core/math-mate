@@ -9,6 +9,7 @@ import {
   itemBounds,
   itemsAt,
   nextItemId,
+  isResolved,
   replay,
   undoActions,
   unionRects,
@@ -26,6 +27,7 @@ import {
   problemBottom,
   WIDTH,
 } from "./draw";
+import ListedNotes from "./ListedNotes";
 import { createPointerGate } from "./pointerGate";
 import { renderSnapshot } from "./renderSnapshot";
 import { placeTypedMath } from "./typedMath";
@@ -86,28 +88,45 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const readOnly =
     session?.status !== "active" || syncStatus === "conflict" || syncStatus === "inactive";
 
-  const { greeting, annotations, message, checking, check } = useTutor({
+  const {
+    greeting,
+    annotations,
+    message,
+    checking,
+    check,
+    replyingTo,
+    replyFailure,
+    reply,
+  } = useTutor({
     session,
     problem,
     eventsRef,
     saveAll,
   });
-  // Each note with the box around whatever is left of the Work it points at.
-  const anchored = useMemo(
+  // Numbered before erased ones are set aside, so a note keeps its number.
+  const numbered = useMemo(
     () =>
       annotations
         .filter((note) => note.anchoredItemIds.length > 0)
-        // Numbered before erased ones drop out, so a note keeps its number.
-        .map((note, index) => ({ ...note, number: index + 1 }))
-        .flatMap((note) => {
-          const remaining = work.filter((item) => note.anchoredItemIds.includes(item.id));
-          if (!remaining.length) return [];
-          return [{ ...note, bounds: unionRects(remaining.map(itemBounds)) }];
-        }),
-    [annotations, work],
+        .map((note, index) => ({ ...note, number: index + 1 })),
+    [annotations],
   );
-  const unanchored = annotations.filter((note) => note.anchoredItemIds.length === 0);
-
+  // Each note with the box around whatever is left of the Work it points at.
+  const anchored = useMemo(
+    () =>
+      numbered.flatMap((note) => {
+        const remaining = work.filter((item) => note.anchoredItemIds.includes(item.id));
+        if (!remaining.length) return [];
+        return [{ ...note, bounds: unionRects(remaining.map(itemBounds)) }];
+      }),
+    [numbered, work],
+  );
+  const resolved = numbered
+    .filter((note) => isResolved(note.anchoredItemIds, work))
+    .map((note) => ({ ...note, title: `Note ${note.number} (resolved)` }));
+  const unanchored = annotations
+    .filter((note) => note.anchoredItemIds.length === 0)
+    .map((note) => ({ ...note, title: "Tutor note" }));
   const [openId, setOpenId] = useState<string | null>(null);
   const newestId = annotations.at(-1)?.id ?? null;
   useEffect(() => setOpenId(newestId), [newestId]);
@@ -299,6 +318,14 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   }
   if (!session) return <p className="p-8 text-center text-sm text-gray-500">Loading…</p>;
 
+  const threadControls = {
+    canReply: session.status === "active",
+    busy: checking || replyingTo !== null,
+    replyingTo,
+    failure: replyFailure,
+    onReply: reply,
+  };
+
   return (
     <main className="mx-auto max-w-[880px] px-2 pb-8">
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-gray-50 py-2">
@@ -363,7 +390,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
 
       <h1 className="sr-only">{problem}</h1>
       <div aria-live="polite" className="mb-2 space-y-2 text-sm text-gray-800">
-        {[greeting, ...unanchored.map((note) => note.note), message].map(
+        {[greeting, message].map(
           (text, index) =>
             text && (
               <p key={index} className="rounded border border-amber-300 bg-amber-50 p-2">
@@ -372,8 +399,22 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
             ),
         )}
       </div>
+      <div className="mb-2 space-y-2 text-sm text-gray-800">
+        <ListedNotes notes={unanchored} expandedId={newestId} controls={threadControls} />
+        <ListedNotes
+          notes={resolved}
+          expandedId={null}
+          controls={{ ...threadControls, canReply: false }}
+        />
+      </div>
       <div className="relative">
-        <AnnotationNotes notes={anchored} scale={scale} openId={openId} onOpen={setOpenId} />
+        <AnnotationNotes
+          notes={anchored}
+          scale={scale}
+          openId={openId}
+          onOpen={setOpenId}
+          controls={threadControls}
+        />
         {typingAt && !readOnly && (
           <TypedMathComposer
             left={typingAt.x * scale}

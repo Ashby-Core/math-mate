@@ -15,9 +15,10 @@ import {
   CHECK_INTENTS,
   CHECK_MAX_TOKENS,
   CHECK_MODEL,
-  SNAPSHOT_RETENTION_DAYS,
+  RETENTION_POLICY,
 } from "./constants";
 import { resolvePrerequisites } from "./gaps";
+import { runMisconceptionPipeline } from "./misconceptionPipeline";
 import { streamTutorText } from "./replyStream";
 import { createStructured } from "./structuredCall";
 
@@ -162,6 +163,35 @@ function anchorFor(judgment: CheckJudgment, regions: Region[]): number[] {
   return [...new Set(anchored.flatMap((region) => region.itemIds))].sort((a, b) => a - b);
 }
 
+/** What the Student wrote in the mistake's Regions, or all of it if none match. */
+function workAtMistake(judgment: CheckJudgment): string {
+  const regionNumber = (ref: string) => ref.match(/\d+/)?.[0];
+  const mistaken = new Set(judgment.mistakeRefs.map(regionNumber));
+  const atMistake = judgment.transcription.filter((entry) => mistaken.has(regionNumber(entry.ref)));
+  const entries = atMistake.length ? atMistake : judgment.transcription;
+  return entries.map((entry) => entry.reads).join("\n");
+}
+
+/** Starts the detached pipeline for a mistake traced to a Topic, else null. */
+function recordMisconception(
+  deps: { anthropic: Anthropic; supabase: SupabaseClient },
+  input: { checkId: string; judgment: CheckJudgment; profile: StudentProfile; problem: Problem },
+): Promise<void> | null {
+  const { checkId, judgment, profile, problem } = input;
+  const { verdict, linkedTopicId, misconception } = judgment;
+  if (verdict !== "mistake" || !linkedTopicId || !misconception) return null;
+  return runMisconceptionPipeline(deps, {
+    checkId,
+    studentId: profile.student.id,
+    topicId: linkedTopicId,
+    topicName: profile.topicMasteryScores[linkedTopicId]?.name ?? "",
+    question: problem.questionContent,
+    correctAnswer: problem.correctAnswer,
+    studentAnswer: workAtMistake(judgment),
+    suspectedMisconception: misconception,
+  });
+}
+
 /** Notes already on the Canvas, by the Regions their strokes are in now. */
 function describeNotes(notes: Annotation[], regions: Region[]): string {
   const lines = notes.flatMap((note) => {
@@ -269,6 +299,11 @@ export type CheckResult = {
   annotation: Pick<Annotation, "id" | "anchoredItemIds"> | null;
   /** The Tutor's words. Consuming it changes no state beyond saving the note. */
   reply: AsyncIterable<string>;
+  /**
+   * The detached Misconception pipeline, or null if it didn't fire. Never
+   * awaited here and never rejects; the route hands it to `after()`.
+   */
+  misconceptionPromise: Promise<void> | null;
 };
 
 /**
@@ -295,12 +330,14 @@ export async function handleCheck(
 
   const notes = await getAnnotations(supabase, sessionId);
   const judged = await judge(anthropic, { ...input, notes: notes ?? [] });
-  if (!judged) return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE) };
+  if (!judged) {
+    return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE), misconceptionPromise: null };
+  }
   const { judgment, message } = judged;
 
   const checkId = crypto.randomUUID();
   const snapshotPath = `${studentId}/${sessionId}/${checkId}`;
-  const expiresAt = new Date(Date.now() + SNAPSHOT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + RETENTION_POLICY.snapshotDays * 24 * 60 * 60 * 1000);
   const saved = await insertCheck(supabase, {
     id: checkId,
     sessionId,
@@ -319,7 +356,7 @@ export async function handleCheck(
   await uploadSnapshot(supabase, snapshotPath, tiles);
 
   if (judgment.verdict === "unreadable") {
-    return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE) };
+    return { annotation: null, reply: onlyMessage(UNREADABLE_MESSAGE), misconceptionPromise: null };
   }
 
   const anchoredItemIds = anchorFor(judgment, regions);
@@ -332,5 +369,9 @@ export async function handleCheck(
   if (!id) throw new Error("Could not save the Annotation");
 
   const reply = streamTutorText(anthropic, NOTE_INSTRUCTION, replyContent(problem, intent, judgment));
-  return { annotation: { id, anchoredItemIds }, reply: keepNote(supabase, id, reply) };
+  return {
+    annotation: { id, anchoredItemIds },
+    reply: keepNote(supabase, id, reply),
+    misconceptionPromise: recordMisconception(deps, { checkId, judgment, profile, problem }),
+  };
 }

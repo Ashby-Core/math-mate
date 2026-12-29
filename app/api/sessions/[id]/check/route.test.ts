@@ -9,6 +9,12 @@ const m = vi.hoisted(() => ({
   buildProfile: vi.fn(),
   getWorkBatches: vi.fn(),
   handleCheck: vi.fn(),
+  after: vi.fn(),
+}));
+
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: m.after,
 }));
 
 vi.mock("@/app/queries/auth", () => ({ requireUserApi: m.requireUserApi }));
@@ -178,6 +184,14 @@ describe("POST /api/sessions/[id]/check — the Check", () => {
     const all = await frames(await send());
     expect(all.map((f) => f.type)).toEqual(["meta", "token", "error"]);
     expect(all.at(-1).message).toBe("Reply stream failed");
+  });
+
+  it("keeps the request alive for the detached Misconception pipeline", async () => {
+    const misconceptionPromise = Promise.resolve();
+    m.handleCheck.mockResolvedValue({ annotation: null, reply: reply(), misconceptionPromise });
+    await send();
+    expect(m.after).toHaveBeenCalledTimes(1);
+    expect(m.after.mock.calls[0][0]()).toBe(misconceptionPromise);
   });
 
   it("500s when the Check fails before streaming", async () => {

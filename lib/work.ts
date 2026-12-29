@@ -244,6 +244,12 @@ export function undoActions(events: WorkEvent[]): WorkAction[] {
   return [];
 }
 
+/** Whether everything a note was anchored to has been erased from the Canvas. */
+export function isResolved(anchoredItemIds: number[], items: WorkItem[]): boolean {
+  if (anchoredItemIds.length === 0) return false;
+  return !items.some((item) => anchoredItemIds.includes(item.id));
+}
+
 /**
  * Ids of the items within `radius` of a point (the eraser): a stroke along its
  * path, typed math anywhere in its box.

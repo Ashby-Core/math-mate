@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { requireUserApi } from "@/app/queries/auth";
 import { getProblemById } from "@/app/queries/problems";
 import { buildProfile } from "@/app/queries/profile";
@@ -95,6 +95,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         tiles: body.tiles,
       },
     );
+    const { misconceptionPromise } = result;
+    if (misconceptionPromise) after(() => misconceptionPromise);
     return ndjsonResponse(
       toCheckMeta({ annotation: result.annotation, status: session.status }),
       result.reply,

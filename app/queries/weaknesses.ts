@@ -95,6 +95,7 @@ export async function getWeaknessesForTopic(
  * @param studentId the student
  * @param topicId the topic the misconception relates to
  * @param description the short misconception string
+ * @param checkId the Check that found it, if one did
  * @returns the inserted TopicWeakness, or null on error
  */
 export async function insertWeakness(
@@ -102,6 +103,7 @@ export async function insertWeakness(
   studentId: string,
   topicId: string,
   description: string,
+  checkId?: string,
 ): Promise<TopicWeakness | null> {
   const { data, error } = await supabase
     .from("student_topic_weaknesses")
@@ -109,6 +111,7 @@ export async function insertWeakness(
       student_id: studentId,
       topic_id: topicId,
       description: description.slice(0, DESCRIPTION_MAX),
+      ...(checkId && { check_id: checkId }),
     })
     .select(WEAKNESS_SELECT)
     .single();
@@ -144,15 +147,17 @@ export async function insertWeakness(
  *
  * @param supabase the Supabase client
  * @param id the weakness row id
+ * @param checkId the Check that found it again, which replaces the linked one
  * @returns the updated TopicWeakness, or null on error
  */
 export async function incrementWeakness(
   supabase: SupabaseClient,
   id: string,
+  checkId?: string,
 ): Promise<TopicWeakness | null> {
   const { data: rpcData, error: rpcError } = await supabase.rpc(
     "increment_weakness",
-    { p_weakness_id: id },
+    { p_weakness_id: id, ...(checkId && { p_check_id: checkId }) },
   );
   // `returns setof ...` comes back as an array.
   const updated = Array.isArray(rpcData) ? rpcData[0] : rpcData;
