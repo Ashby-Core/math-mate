@@ -4,6 +4,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Problem, StudentProfile } from "@/app/types";
 import { getAnnotations, insertAnnotation, setAnnotationNote } from "@/app/queries/annotations";
 import { insertCheck, uploadSnapshot } from "@/app/queries/checks";
+import { classifyMisconception, matchWeakness } from "@/app/queries/claude";
+import {
+  getWeaknessesForTopic,
+  incrementWeakness,
+  insertWeakness,
+} from "@/app/queries/weaknesses";
 import { UNREADABLE_MESSAGE, handleCheck, type CheckJudgment } from "./check";
 
 vi.mock("@/app/queries/annotations", () => ({
@@ -12,6 +18,12 @@ vi.mock("@/app/queries/annotations", () => ({
   setAnnotationNote: vi.fn(),
 }));
 vi.mock("@/app/queries/checks", () => ({ insertCheck: vi.fn(), uploadSnapshot: vi.fn() }));
+vi.mock("@/app/queries/claude", () => ({ classifyMisconception: vi.fn(), matchWeakness: vi.fn() }));
+vi.mock("@/app/queries/weaknesses", () => ({
+  getWeaknessesForTopic: vi.fn(),
+  incrementWeakness: vi.fn(),
+  insertWeakness: vi.fn(),
+}));
 
 const TOPIC = "11111111-1111-1111-1111-111111111111";
 
@@ -104,6 +116,13 @@ beforeEach(() => {
   vi.mocked(insertAnnotation).mockResolvedValue("ann-1");
   vi.mocked(setAnnotationNote).mockResolvedValue(true);
   vi.mocked(uploadSnapshot).mockResolvedValue(true);
+  vi.mocked(classifyMisconception).mockResolvedValue("keeps the sign when moving a term");
+  vi.mocked(getWeaknessesForTopic).mockResolvedValue([]);
+  vi.mocked(matchWeakness).mockResolvedValue("novel");
+  vi.mocked(insertWeakness).mockResolvedValue({ id: "w1" } as never);
+  vi.mocked(incrementWeakness).mockResolvedValue({ id: "w1" } as never);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 describe("handleCheck — anchoring by verdict", () => {
@@ -266,5 +285,97 @@ describe("handleCheck — model requests", () => {
     const request = JSON.stringify(stream.mock.calls[0]);
     expect(request).not.toContain('"image"');
     expect(request).not.toContain("x = 5");
+  });
+});
+
+describe("handleCheck — Misconception pipeline", () => {
+  const savedCheckId = () => vi.mocked(insertCheck).mock.calls[0][1].id;
+
+  it("inserts a new Weakness linked to the Check", async () => {
+    const { deps } = makeDeps();
+    await (await check(deps)).misconceptionPromise;
+    expect(insertWeakness).toHaveBeenCalledWith(
+      deps.supabase,
+      "u1",
+      TOPIC,
+      "keeps the sign when moving a term",
+      savedCheckId(),
+    );
+  });
+
+  it("increments a matching Weakness and links it to the Check", async () => {
+    vi.mocked(matchWeakness).mockResolvedValue({ id: "w9" });
+    const { deps } = makeDeps();
+    await (await check(deps)).misconceptionPromise;
+    expect(incrementWeakness).toHaveBeenCalledWith(deps.supabase, "w9", savedCheckId());
+    expect(insertWeakness).not.toHaveBeenCalled();
+  });
+
+  it("classifies the suspected Misconception against the Regions around the mistake", async () => {
+    const transcription = [
+      { ref: "1", reads: "3x + 5 = 20", isMarkup: false },
+      { ref: "2", reads: "3x = 25", isMarkup: false },
+    ];
+    const { deps } = makeDeps(judgment({ transcription, mistakeRefs: ["Region 2"] }));
+    await (await check(deps)).misconceptionPromise;
+    expect(classifyMisconception).toHaveBeenCalledWith(
+      {
+        topicId: TOPIC,
+        topicName: "Linear equations",
+        question: "Solve 3x + 5 = 20",
+        correctAnswer: "x = 5",
+        studentAnswer: "3x = 25",
+        suspectedMisconception: "moves terms without changing sign",
+      },
+      deps.anthropic,
+    );
+  });
+
+  it("gives the classifier all of the Work when no mistake Region matches", async () => {
+    const transcription = [
+      { ref: "1", reads: "3x + 5 = 20", isMarkup: false },
+      { ref: "2", reads: "3x = 25", isMarkup: false },
+    ];
+    const { deps } = makeDeps(judgment({ transcription, mistakeRefs: [] }));
+    await (await check(deps)).misconceptionPromise;
+    expect(vi.mocked(classifyMisconception).mock.calls[0][0].studentAnswer).toBe(
+      "3x + 5 = 20\n3x = 25",
+    );
+  });
+
+  it("does not hold up the Check", async () => {
+    vi.mocked(classifyMisconception).mockReturnValue(new Promise(() => {}));
+    const { deps } = makeDeps();
+    const result = await check(deps);
+    expect(await read(result.reply)).toBe("What happens to 5?");
+    expect(result.misconceptionPromise).toBeInstanceOf(Promise);
+  });
+
+  it.each([
+    ["on_track", { verdict: "on_track" as const }],
+    ["incomplete", { verdict: "incomplete" as const }],
+    ["unreadable", { verdict: "unreadable" as const }],
+    ["a mistake with no linked Topic", { linkedTopicId: null }],
+    ["a mistake with a Topic not on the Problem", { linkedTopicId: "other" }],
+    ["a mistake with no suspected Misconception", { misconception: null }],
+  ])("does not fire on %s", async (_, over) => {
+    const { deps } = makeDeps(judgment(over));
+    const result = await check(deps);
+    expect(result.misconceptionPromise).toBeNull();
+    expect(classifyMisconception).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["classifying", classifyMisconception],
+    ["reading Weaknesses", getWeaknessesForTopic],
+    ["matching", matchWeakness],
+    ["inserting", insertWeakness],
+  ])("swallows a failure while %s", async (_, step) => {
+    vi.mocked(step).mockRejectedValue(new Error("boom"));
+    const { deps } = makeDeps();
+    const result = await check(deps);
+    await expect(result.misconceptionPromise).resolves.toBeUndefined();
+    expect(result.annotation).not.toBeNull();
+    expect(await read(result.reply)).toBe("What happens to 5?");
   });
 });

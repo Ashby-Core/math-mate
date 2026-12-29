@@ -2,15 +2,10 @@ import Anthropic from "@anthropic-ai/sdk";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { Problem, StudentProfile } from "@/app/types";
 import { updateMasteryCounts } from "@/app/queries/masteries";
-import { classifyMisconception, matchWeakness } from "@/app/queries/claude";
-import {
-  getWeaknessesForTopic,
-  incrementWeakness,
-  insertWeakness,
-} from "@/app/queries/weaknesses";
 import { TUTOR_MODEL } from "./constants";
 import { buildSystemPrompt, TurnContext } from "./systemPrompt";
 import { judgeTurn, JudgeResult } from "./judge";
+import { runMisconceptionPipeline } from "./misconceptionPipeline";
 import { advance, currentGap, TutoringEvent, TutoringState } from "./stateMachine";
 
 // The per-turn conversation handler. Ties the system prompt and
@@ -87,55 +82,6 @@ function lastAssistantMessage(history: Anthropic.MessageParam[]): string {
     }
   }
   return "";
-}
-
-/**
- * Classifies a wrong answer, dedups it against the student's existing
- * weaknesses for the topic, and writes the result — insert if novel,
- * increment if it matches. Runs detached from the turn (see handleTurn):
- * callers fire this without awaiting it and stash the returned promise so the
- * reply stream never waits on it.
- */
-async function runMisconceptionPipeline(
-  deps: ConversationDeps,
-  args: {
-    studentId: string;
-    topicId: string;
-    topicName: string;
-    question: string;
-    correctAnswer: string | null;
-    studentAnswer: string;
-  },
-): Promise<void> {
-  const description = await classifyMisconception(
-    {
-      question: args.question,
-      correctAnswer: args.correctAnswer,
-      studentAnswer: args.studentAnswer,
-      topicId: args.topicId,
-      topicName: args.topicName,
-    },
-    deps.anthropic,
-  );
-  if (!description) return;
-
-  const existing = await getWeaknessesForTopic(deps.supabase, args.studentId, args.topicId);
-  const match = await matchWeakness(existing, description, deps.anthropic);
-  // insertWeakness/incrementWeakness already log their own DB error and
-  // return null on failure — check that return value here too, so this
-  // summary line (the only observability this detached pipeline has) never
-  // claims a write succeeded when it silently didn't.
-  const written =
-    match === "novel"
-      ? await insertWeakness(deps.supabase, args.studentId, args.topicId, description)
-      : await incrementWeakness(deps.supabase, match.id);
-
-  const outcome = !written
-    ? "failed"
-    : match === "novel"
-      ? "inserted"
-      : `incremented(${match.id})`;
-  console.log(`[misconception] topic=${args.topicId} result=${outcome}`);
 }
 
 function streamReply(
@@ -269,8 +215,6 @@ export async function handleTurn(
         question,
         correctAnswer: state.phase === "gap_check" ? null : problem.correctAnswer,
         studentAnswer: studentMessage,
-      }).catch((err) => {
-        console.error(`[misconception] pipeline failed for topic=${topicId}:`, err);
       });
     }
   }
