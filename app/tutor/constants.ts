@@ -30,7 +30,7 @@ export const CHECK_IMAGE_LIMITS = { maxEdge: 2576, maxTokens: 4784, patch: 28 };
 /** Text-only model that writes the Tutor's reply from a Check's judgment. */
 export const REPLY_MODEL = "claude-sonnet-5-6";
 
-/** Haiku model that judges a Gap practice answer typed in a Thread. */
+/** Haiku model that judges typed answers: a Gap practice answer, or a Final Answer. */
 export const CANVAS_JUDGE_MODEL = "claude-haiku-5-5";
 
 /**
@@ -60,7 +60,7 @@ export const WEAKNESS_MATCH_CRITERION =
   "the same underlying conceptual error, even if worded differently, not just the same general topic";
 
 /** What a Student can ask a Check for. */
-export const CHECK_INTENTS = ["verify", "stuck"] as const;
+export const CHECK_INTENTS = ["verify", "stuck", "final_answer"] as const;
 
 /** Most images one Check may send; enough for a very long Canvas. */
 export const MAX_SNAPSHOT_TILES = 20;
@@ -105,6 +105,21 @@ export const QUICK_REPLIES = [
   { id: "explain_why", label: "Can you explain why?" },
   { id: "try_fixing", label: "I'll try fixing it" },
 ] as const;
+
+/** The fixed replies to the Tutor's read-back of a Final Answer. */
+export const FINAL_ANSWER_REPLIES = {
+  confirm: "Yes, that's my answer",
+  correct: "No, let me type it",
+} as const;
+
+export const readBackQuestion = (value: string) =>
+  `I read your answer as ${value}, is that right?`;
+
+/** Longest Final Answer a Student can type, in characters. */
+export const MAX_FINAL_ANSWER_CHARS = 200;
+
+/** Ceiling on the answer judge's verdict, thinking included. */
+export const ANSWER_JUDGE_MAX_TOKENS = 1024;
 
 /** Longest reply a Student can type in a Thread, in characters. */
 export const MAX_THREAD_TEXT_CHARS = 500;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAnnotations } from "@/app/queries/annotations";
 import { requireUserApi } from "@/app/queries/auth";
+import { getFinalAnswerState } from "@/app/queries/finalAnswers";
 import { getProblemById } from "@/app/queries/problems";
 import { isStudentEnrolled } from "@/app/queries/enrollments";
 import { buildProfile } from "@/app/queries/profile";
@@ -68,8 +69,8 @@ async function resumeOrCreateSession(
 
 /**
  * Opens a Problem in the Canvas tutor: creates or resumes the Student's
- * Session and returns the Problem with the stored Work to replay and its Annotations
- * and their Threads.
+ * Session and returns the Problem with the stored Work to replay, its Annotations
+ * and their Threads, and where its Final Answer stands.
  */
 export async function POST(req: NextRequest) {
   if (process.env.NODE_ENV === "production") return error(404, "Not found");
@@ -100,6 +101,8 @@ export async function POST(req: NextRequest) {
         annotations.map((annotation) => annotation.id),
       )
     : [];
+  const finalAnswer = await getFinalAnswerState(supabase, session.id);
+  const completed = session.status === "completed";
 
   return NextResponse.json(
     toCanvasSessionResponse({
@@ -111,6 +114,8 @@ export async function POST(req: NextRequest) {
         ...annotation,
         thread: (messages ?? []).filter((message) => message.annotationId === annotation.id),
       })),
+      readBack: completed ? null : (finalAnswer?.readBack?.value ?? null),
+      wrapUp: completed ? (finalAnswer?.wrapUp ?? null) : null,
     }),
   );
 }

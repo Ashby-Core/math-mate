@@ -29,7 +29,9 @@ import {
 } from "./draw";
 import ListedNotes from "./ListedNotes";
 import { createPointerGate } from "./pointerGate";
+import ReadBackPrompt from "./ReadBackPrompt";
 import { renderSnapshot } from "./renderSnapshot";
+import { useFinalAnswer } from "./useFinalAnswer";
 import { placeTypedMath } from "./typedMath";
 import { useTutor } from "./useTutor";
 import { useWorkLog } from "./useWorkLog";
@@ -85,8 +87,9 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const work = useMemo(() => replay(events), [events]);
   workRef.current = work;
   const problem = session?.problem.questionContent ?? "";
-  const readOnly =
-    session?.status !== "active" || syncStatus === "conflict" || syncStatus === "inactive";
+  const finalAnswer = useFinalAnswer({ session, saveAll });
+  const active = session?.status === "active" && !finalAnswer.completed;
+  const readOnly = !active || syncStatus === "conflict" || syncStatus === "inactive";
 
   const {
     greeting,
@@ -102,7 +105,9 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     problem,
     eventsRef,
     saveAll,
+    onReadBack: finalAnswer.setReadBack,
   });
+  const busy = checking || finalAnswer.answering;
   // Numbered before erased ones are set aside, so a note keeps its number.
   const numbered = useMemo(
     () =>
@@ -244,6 +249,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   /** Asks for a Check of the Work, including a stroke not yet lifted. */
   function ask(intent: CheckIntent) {
     commit();
+    finalAnswer.clear();
     void check(intent);
   }
 
@@ -319,8 +325,8 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   if (!session) return <p className="p-8 text-center text-sm text-gray-500">Loading…</p>;
 
   const threadControls = {
-    canReply: session.status === "active",
-    busy: checking || replyingTo !== null,
+    canReply: active,
+    busy: busy || replyingTo !== null,
     replyingTo,
     failure: replyFailure,
     onReply: reply,
@@ -368,21 +374,29 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
         >
           Show Regions
         </Button>
-        <Button size="sm" disabled={readOnly || checking || typingAt !== null} onClick={() => ask("verify")}>
+        <Button size="sm" disabled={readOnly || busy || typingAt !== null} onClick={() => ask("verify")}>
           Check my work
         </Button>
         <Button
           size="sm"
           variant="secondary"
-          disabled={readOnly || checking || typingAt !== null}
+          disabled={readOnly || busy || typingAt !== null}
           onClick={() => ask("stuck")}
         >
           I&apos;m stuck
         </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={readOnly || busy || typingAt !== null}
+          onClick={() => ask("final_answer")}
+        >
+          Mark Final Answer
+        </Button>
         <span role="status" className="ml-auto text-xs text-gray-500">
-          {checking
+          {busy
             ? "The Tutor is looking…"
-            : session.status === "active"
+            : active
               ? STATUS_TEXT[syncStatus]
               : "This Session is over."}
         </span>
@@ -390,13 +404,27 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
 
       <h1 className="sr-only">{problem}</h1>
       <div aria-live="polite" className="mb-2 space-y-2 text-sm text-gray-800">
-        {[greeting, message].map(
+        {[greeting, message, finalAnswer.response, finalAnswer.failure].map(
           (text, index) =>
             text && (
               <p key={index} className="rounded border border-amber-300 bg-amber-50 p-2">
                 {text}
               </p>
             ),
+        )}
+        {active && finalAnswer.readBack !== null && (
+          <ReadBackPrompt
+            key={finalAnswer.readBack}
+            value={finalAnswer.readBack}
+            disabled={readOnly || busy}
+            onConfirm={() => void finalAnswer.answer({ confirm: true })}
+            onTyped={(value) => void finalAnswer.answer({ value })}
+          />
+        )}
+        {finalAnswer.completed && (
+          <p className="rounded border border-green-300 bg-green-50 p-2 font-medium">
+            Problem complete.
+          </p>
         )}
       </div>
       <div className="mb-2 space-y-2 text-sm text-gray-800">

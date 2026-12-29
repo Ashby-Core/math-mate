@@ -229,6 +229,8 @@ export function toCanvasSessionResponse(args: {
   problem: Problem;
   events: EncodedEvent[];
   annotations: AnnotationWithThread[];
+  readBack: string | null;
+  wrapUp: string | null;
 }) {
   return {
     sessionId: args.sessionId,
@@ -241,17 +243,26 @@ export function toCanvasSessionResponse(args: {
       note,
       thread: thread.map(toWireMessage),
     })),
+    readBack: args.readBack,
+    wrapUp: args.wrapUp,
   };
+}
+
+/** The `meta` frame of a confirmed or typed Final Answer. */
+export function toFinalAnswerMeta(args: { status: SessionStatus; readBack: string | null }) {
+  return { status: args.status, readBack: args.readBack };
 }
 
 /** The `meta` frame of a Check: where its note goes, and nothing of the judgment. */
 export function toCheckMeta(args: {
   annotation: { id: string; anchoredItemIds: number[] } | null;
   status: SessionStatus;
+  readBack?: string | null;
 }) {
   return {
     annotationId: args.annotation?.id ?? null,
     anchoredItemIds: args.annotation?.anchoredItemIds ?? [],
     status: args.status,
+    readBack: args.readBack ?? null,
   };
 }

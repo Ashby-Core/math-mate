@@ -98,7 +98,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { misconceptionPromise } = result;
     if (misconceptionPromise) after(() => misconceptionPromise);
     return ndjsonResponse(
-      toCheckMeta({ annotation: result.annotation, status: session.status }),
+      toCheckMeta({
+        annotation: result.annotation,
+        status: session.status,
+        readBack: result.readBack,
+      }),
       result.reply,
     );
   } catch (err) {

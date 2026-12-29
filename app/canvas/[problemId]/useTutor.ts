@@ -29,8 +29,10 @@ export function useTutor(args: {
   problem: string;
   eventsRef: RefObject<WorkEvent[]>;
   saveAll: () => Promise<boolean>;
+  /** Given what a `final_answer` Check read, for the Student to confirm. */
+  onReadBack: (value: string | null) => void;
 }) {
-  const { session, problem, eventsRef, saveAll } = args;
+  const { session, problem, eventsRef, saveAll, onReadBack } = args;
   const sessionId = session?.sessionId;
   const stored = session?.annotations;
   const [greeting, setGreeting] = useState("");
@@ -62,6 +64,8 @@ export function useTutor(args: {
       setChecking(true);
       setMessage("");
       let annotationId: string | null = null;
+      // The read-back is asked beside its Quick Replies, not as a message too.
+      let readingBack = false;
       // A note that didn't finish arriving isn't kept, so it isn't shown.
       const fail = (reason: string) => {
         setAnnotations((notes) => notes.filter((note) => note.id !== annotationId));
@@ -84,11 +88,16 @@ export function useTutor(args: {
           if (frame.type === "meta") {
             annotationId = frame.annotationId as string | null;
             const anchoredItemIds = frame.anchoredItemIds as number[];
+            if (intent === "final_answer") {
+              readingBack = frame.readBack !== null;
+              onReadBack(frame.readBack as string | null);
+            }
             if (annotationId) {
               const added = { id: annotationId, anchoredItemIds, note: "", thread: [] };
               setAnnotations((notes) => [...notes, added]);
             }
           } else if (frame.type === "token") {
+            if (readingBack) continue;
             if (!annotationId) setMessage((soFar) => soFar + frame.text);
             else {
               setAnnotations((notes) =>
@@ -107,7 +116,7 @@ export function useTutor(args: {
         setChecking(false);
       }
     },
-    [sessionId, problem, eventsRef, saveAll],
+    [sessionId, problem, eventsRef, saveAll, onReadBack],
   );
 
   /** Replies in a Thread. Resolves to whether the Student's reply was stored. */
