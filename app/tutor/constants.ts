@@ -92,3 +92,16 @@ export const RETENTION_POLICY: RetentionPolicy = {
   fullWorkLogs: "school_year",
   reducedWorkLogs: "check_states_and_final_work",
 };
+
+/**
+ * The fixed replies a Student can tap in a Thread. Never generated per Problem,
+ * so one can't carry part of an answer.
+ */
+export const QUICK_REPLIES = [
+  { id: "not_sure", label: "I'm not sure" },
+  { id: "explain_why", label: "Can you explain why?" },
+  { id: "try_fixing", label: "I'll try fixing it" },
+] as const;
+
+/** Longest reply a Student can type in a Thread, in characters. */
+export const MAX_THREAD_TEXT_CHARS = 500;

@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   isProblemUnlocked: vi.fn(),
   getWorkBatches: vi.fn(),
   getAnnotations: vi.fn(),
+  getThreadMessages: vi.fn(),
 }));
 
 vi.mock("@/app/queries/auth", () => ({ requireUserApi: m.requireUserApi }));
@@ -27,6 +28,7 @@ vi.mock("@/app/tutor/problemLock", () => ({ isProblemUnlocked: m.isProblemUnlock
 vi.mock("@/app/queries/workBatches", () => ({ getWorkBatches: m.getWorkBatches }));
 
 vi.mock("@/app/queries/annotations", () => ({ getAnnotations: m.getAnnotations }));
+vi.mock("@/app/queries/threads", () => ({ getThreadMessages: m.getThreadMessages }));
 
 import { POST } from "./route";
 
@@ -59,6 +61,7 @@ beforeEach(() => {
   m.createSession.mockResolvedValue({ id: "new" });
   m.getWorkBatches.mockResolvedValue([]);
   m.getAnnotations.mockResolvedValue([]);
+  m.getThreadMessages.mockResolvedValue([]);
 });
 
 describe("POST /api/canvas-sessions", () => {
@@ -91,10 +94,16 @@ describe("POST /api/canvas-sessions", () => {
     expect(m.createSession).not.toHaveBeenCalled();
   });
 
-  it("returns the Annotations already on the Work", async () => {
-    const note = { id: "a1", anchoredItemIds: [1], note: "Why?" };
-    m.getAnnotations.mockResolvedValue([note]);
-    expect((await open()).body.annotations).toEqual([note]);
+  it("returns the Annotations already on the Work, each with its Thread", async () => {
+    const note = (id: string) => ({ id, anchoredItemIds: [1], note: "Why?" });
+    const message = { id: "m1", author: "student", body: "I'm not sure" };
+    m.getAnnotations.mockResolvedValue([note("a1"), note("a2")]);
+    m.getThreadMessages.mockResolvedValue([{ ...message, annotationId: "a2" }]);
+    expect((await open()).body.annotations).toEqual([
+      { ...note("a1"), thread: [] },
+      { ...note("a2"), thread: [message] },
+    ]);
+    expect(m.getThreadMessages).toHaveBeenCalledWith({}, ["a1", "a2"]);
   });
 
   it("resumes the winner of a concurrent create", async () => {

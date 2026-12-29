@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { Annotation } from "@/app/queries/annotations";
+import type { AnnotationWithThread, ThreadMessage } from "@/app/queries/threads";
 import type { CheckIntent } from "@/app/tutor/check";
+import type { StudentReply } from "@/app/tutor/thread";
 import { readFrames } from "@/lib/ndjson";
 import type { WorkEvent } from "@/lib/work";
 import { renderSnapshot } from "./renderSnapshot";
 
 const FAILED = "The Tutor couldn't look just now. Try again.";
+const NO_ANSWER = "The Tutor couldn't answer just now. Try again.";
 const UNSAVED = "Your Work couldn't be saved yet. Check your connection and try again.";
 
 const post = (url: string, body?: unknown) =>
@@ -15,12 +17,15 @@ const post = (url: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+export type ReplyFailure = { annotationId: string; reason: string };
+
 /**
- * What the Tutor says: the opening greeting, Annotations, and messages that
- * aren't pinned to anything (a Check it couldn't read, or one that failed).
+ * What the Tutor says: the opening greeting, Annotations and their Threads, and
+ * messages that aren't pinned to anything (a Check it couldn't read, or one
+ * that failed).
  */
 export function useTutor(args: {
-  session: { sessionId: string; annotations: Annotation[] } | null;
+  session: { sessionId: string; annotations: AnnotationWithThread[] } | null;
   problem: string;
   eventsRef: RefObject<WorkEvent[]>;
   saveAll: () => Promise<boolean>;
@@ -29,9 +34,11 @@ export function useTutor(args: {
   const sessionId = session?.sessionId;
   const stored = session?.annotations;
   const [greeting, setGreeting] = useState("");
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [annotations, setAnnotations] = useState<AnnotationWithThread[]>([]);
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [replyFailure, setReplyFailure] = useState<ReplyFailure | null>(null);
   const greetedRef = useRef<string | null>(null);
 
   useEffect(() => setAnnotations(stored ?? []), [stored]);
@@ -78,7 +85,7 @@ export function useTutor(args: {
             annotationId = frame.annotationId as string | null;
             const anchoredItemIds = frame.anchoredItemIds as number[];
             if (annotationId) {
-              const added = { id: annotationId, anchoredItemIds, note: "" };
+              const added = { id: annotationId, anchoredItemIds, note: "", thread: [] };
               setAnnotations((notes) => [...notes, added]);
             }
           } else if (frame.type === "token") {
@@ -103,5 +110,58 @@ export function useTutor(args: {
     [sessionId, problem, eventsRef, saveAll],
   );
 
-  return { greeting, annotations, message, checking, check };
+  /** Replies in a Thread. Resolves to whether the Student's reply was stored. */
+  const reply = useCallback(
+    async (annotationId: string, studentReply: StudentReply) => {
+      if (!sessionId) return false;
+      setReplyingTo(annotationId);
+      setReplyFailure(null);
+      const answer: ThreadMessage = { id: crypto.randomUUID(), author: "tutor", body: "" };
+      const update = (change: (thread: ThreadMessage[]) => ThreadMessage[]) =>
+        setAnnotations((notes) =>
+          notes.map((note) =>
+            note.id === annotationId ? { ...note, thread: change(note.thread) } : note,
+          ),
+        );
+      // An answer that didn't finish arriving isn't kept, so it isn't shown.
+      const fail = (reason: string) => {
+        update((thread) => thread.filter((entry) => entry.id !== answer.id));
+        setReplyFailure({ annotationId, reason });
+      };
+      let stored = false;
+      try {
+        const res = await post(`/api/sessions/${sessionId}/thread`, {
+          annotationId,
+          ...studentReply,
+        });
+        if (!res.ok || !res.body) {
+          fail((await res.json()).error ?? NO_ANSWER);
+          return false;
+        }
+        let finished = false;
+        for await (const frame of readFrames(res.body)) {
+          if (frame.type === "meta") {
+            stored = true;
+            update((thread) => [...thread, frame.message as ThreadMessage, answer]);
+          } else if (frame.type === "token") {
+            update((thread) =>
+              thread.map((entry) =>
+                entry.id === answer.id ? { ...entry, body: entry.body + frame.text } : entry,
+              ),
+            );
+          } else if (frame.type === "done") finished = true;
+        }
+        if (!finished) fail(NO_ANSWER);
+      } catch (err) {
+        console.error("Error replying:", err);
+        fail(NO_ANSWER);
+      } finally {
+        setReplyingTo(null);
+      }
+      return stored;
+    },
+    [sessionId],
+  );
+
+  return { greeting, annotations, message, checking, check, replyingTo, replyFailure, reply };
 }

@@ -6,6 +6,7 @@ import { getProblemById } from "@/app/queries/problems";
 import { isStudentEnrolled } from "@/app/queries/enrollments";
 import { buildProfile } from "@/app/queries/profile";
 import { createSession, getActiveSession, getResumableSession } from "@/app/queries/sessions";
+import { getThreadMessages } from "@/app/queries/threads";
 import { getWorkBatches } from "@/app/queries/workBatches";
 import { isProblemUnlocked } from "@/app/tutor/problemLock";
 import { initTutoringState, type SessionStatus } from "@/app/tutor/stateMachine";
@@ -67,7 +68,8 @@ async function resumeOrCreateSession(
 
 /**
  * Opens a Problem in the Canvas tutor: creates or resumes the Student's
- * Session and returns the Problem with the stored Work to replay and its Annotations.
+ * Session and returns the Problem with the stored Work to replay and its Annotations
+ * and their Threads.
  */
 export async function POST(req: NextRequest) {
   if (process.env.NODE_ENV === "production") return error(404, "Not found");
@@ -91,7 +93,13 @@ export async function POST(req: NextRequest) {
   const batches = await getWorkBatches(supabase, session.id);
   if (!batches) return error(500, "Could not load your Work");
 
-  const annotations = await getAnnotations(supabase, session.id);
+  const annotations = (await getAnnotations(supabase, session.id)) ?? [];
+  const messages = annotations.length
+    ? await getThreadMessages(
+        supabase,
+        annotations.map((annotation) => annotation.id),
+      )
+    : [];
 
   return NextResponse.json(
     toCanvasSessionResponse({
@@ -99,7 +107,10 @@ export async function POST(req: NextRequest) {
       status: session.status,
       problem: found.problem,
       events: batches.flatMap((b) => b.events),
-      annotations: annotations ?? [],
+      annotations: annotations.map((annotation) => ({
+        ...annotation,
+        thread: (messages ?? []).filter((message) => message.annotationId === annotation.id),
+      })),
     }),
   );
 }

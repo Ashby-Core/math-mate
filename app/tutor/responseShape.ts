@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { Problem, StudentProfile } from "@/app/types";
 import type { EncodedEvent } from "@/lib/work";
-import type { Annotation } from "@/app/queries/annotations";
+import type { AnnotationWithThread, ThreadMessage } from "@/app/queries/threads";
 import { classifyTopic, resolvePrerequisites } from "./gaps";
 import { SESSION_SEED_MESSAGE } from "./conversation";
 import {
@@ -211,23 +211,35 @@ export function toSessionResponse(args: {
   };
 }
 
+const toWireMessage = ({ id, author, body }: ThreadMessage): ThreadMessage => ({
+  id,
+  author,
+  body,
+});
+
+/** The `meta` frame of a Thread reply: the Student's message as stored. */
+export function toThreadMeta(args: { annotationId: string; message: ThreadMessage }) {
+  return { annotationId: args.annotationId, message: toWireMessage(args.message) };
+}
+
 /** What the Canvas tutor receives on open: the Problem (never its answer), the stored Work and the notes on it. */
 export function toCanvasSessionResponse(args: {
   sessionId: string;
   status: SessionStatus;
   problem: Problem;
   events: EncodedEvent[];
-  annotations: Annotation[];
+  annotations: AnnotationWithThread[];
 }) {
   return {
     sessionId: args.sessionId,
     status: args.status,
     problem: { id: args.problem.id, questionContent: args.problem.questionContent },
     events: args.events,
-    annotations: args.annotations.map(({ id, anchoredItemIds, note }) => ({
+    annotations: args.annotations.map(({ id, anchoredItemIds, note, thread }) => ({
       id,
       anchoredItemIds,
       note,
+      thread: thread.map(toWireMessage),
     })),
   };
 }

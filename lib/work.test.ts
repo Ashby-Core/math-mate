@@ -13,6 +13,7 @@ import {
   type Stroke,
   type WorkAction,
   type WorkEvent,
+  isResolved,
 } from "./work";
 
 const point = (x: number, y: number, t: number, p = 0.5): Point => ({ x, y, t, p });
@@ -324,5 +325,34 @@ describe("clusterRegions", () => {
 
   it("has no Regions on a blank Canvas", () => {
     expect(clusterRegions([])).toEqual([]);
+  });
+});
+
+describe("isResolved", () => {
+  const added = (seq: number): WorkEvent => ({
+    seq,
+    t: 0,
+    kind: "stroke_added",
+    stroke: { id: seq, width: 2, tool: "pen", points: [{ x: seq * 20, y: 10, t: 0, p: 0.5 }] },
+  });
+  const erased = (seq: number, strokeIds: number[]): WorkEvent => ({
+    seq,
+    t: 0,
+    kind: "stroke_erased",
+    strokeIds,
+  });
+  const reloaded = (events: WorkEvent[]) => replay(decodeEvents(encodeEvents(events)));
+
+  it("is true once every anchored stroke has been erased, also after a reload", () => {
+    const events = [added(1), added(2), added(3), erased(4, [1, 2])];
+    expect(isResolved([1, 2], reloaded(events))).toBe(true);
+  });
+
+  it("is false while any anchored stroke is left", () => {
+    expect(isResolved([1, 2], reloaded([added(1), added(2), erased(3, [1])]))).toBe(false);
+  });
+
+  it("is false for a note anchored to nothing", () => {
+    expect(isResolved([], [])).toBe(false);
   });
 });
