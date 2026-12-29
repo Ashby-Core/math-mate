@@ -99,7 +99,6 @@ export async function POST(req: NextRequest) {
       status: session.status,
       problem: found.problem,
       events: batches.flatMap((b) => b.events),
-      // Missing notes don't stop the Student working; a failed read is logged.
       annotations: annotations ?? [],
     }),
   );
