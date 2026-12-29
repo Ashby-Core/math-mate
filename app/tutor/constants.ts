@@ -74,8 +74,24 @@ export const CHECK_MAX_TOKENS = 8000;
 /** Ceiling on a streamed Canvas tutor message, thinking included. */
 export const CANVAS_REPLY_MAX_TOKENS = 2048;
 
-/** How long a Check's snapshot images are kept. */
-export const SNAPSHOT_RETENTION_DAYS = 30;
+export type RetentionPolicy = {
+  /** Days a Check's snapshot images are kept before the cleanup job deletes them. */
+  snapshotDays: number;
+  /** How long Work event logs are kept in full. */
+  fullWorkLogs: "school_year";
+  /** What each Session's log is reduced to after that. */
+  reducedWorkLogs: "check_states_and_final_work";
+};
+
+/**
+ * What Student data is kept, and for how long. No job reduces Work logs yet, so
+ * only `snapshotDays` is acted on.
+ */
+export const RETENTION_POLICY: RetentionPolicy = {
+  snapshotDays: 30,
+  fullWorkLogs: "school_year",
+  reducedWorkLogs: "check_states_and_final_work",
+};
 
 /**
  * The fixed replies a Student can tap in a Thread. Never generated per Problem,

@@ -31,6 +31,11 @@ export type MisconceptionInput = {
   topicId: string;
   /** Human-readable topic name — the only classification anchor when correctAnswer is null. */
   topicName: string;
+  /**
+   * The wrong belief suspected by whoever read the Student's work. When set,
+   * `studentAnswer` is their written work around the mistake, not just a value.
+   */
+  suspectedMisconception?: string;
 };
 
 const MISCONCEPTION_SCHEMA = {
@@ -55,8 +60,12 @@ const MISCONCEPTION_SCHEMA = {
 // prompt resolves that by biasing to null: a missed misconception costs one
 // data point, but a wrongly-labeled one mislabels the student's profile going
 // forward.
-function misconceptionSystemPrompt(): string {
-  return `You are analyzing a wrong answer from a math tutoring session to decide whether it reveals a genuine conceptual misconception.
+const WORK_EVIDENCE = `
+
+For this request you do see the student's work: "Student's work" is the transcribed steps around the mistake, and "Suspected misconception" is the belief a first reader inferred from them. Confirm it only if those steps support a specific flawed rule, rewording it as needed; return null if they look like a slip.`;
+
+function misconceptionSystemPrompt(hasWork: boolean): string {
+  const prompt = `You are analyzing a wrong answer from a math tutoring session to decide whether it reveals a genuine conceptual misconception.
 
 Read the topic, the question, the correct answer (if given), and the student's wrong answer in the user message. If no correct answer is given, judge correctness yourself using your own knowledge of the topic.
 
@@ -67,6 +76,7 @@ The key judgment call: distinguish a careless slip from a real misconception, us
 You cannot see the student's work, so if the wrong value is equally consistent with a slip and a misconception, return null. Only report a misconception when the question and values clearly point to one specific, describable misunderstanding.
 
 Respond using the required structured format only.`;
+  return hasWork ? prompt + WORK_EVIDENCE : prompt;
 }
 
 const MATCH_SCHEMA = {
@@ -158,18 +168,22 @@ export async function classifyMisconception(
   input: MisconceptionInput,
   anthropic: Anthropic,
 ): Promise<string | null> {
+  const suspected = input.suspectedMisconception;
+  const answer = suspected
+    ? `Student's work:\n${input.studentAnswer}\nSuspected misconception: ${suspected}`
+    : `Student's answer: ${input.studentAnswer}`;
   try {
     const response = await anthropic.messages.create({
       model: MISCONCEPTION_MODEL,
       max_tokens: 128,
-      system: misconceptionSystemPrompt(),
+      system: misconceptionSystemPrompt(Boolean(suspected)),
       messages: [
         {
           role: "user",
           content: `Topic: ${input.topicName}
 Question: ${input.question}
 Correct answer: ${input.correctAnswer ?? "not given — use your own knowledge of the topic"}
-Student's answer: ${input.studentAnswer}`,
+${answer}`,
         },
       ],
       output_config: { format: { type: "json_schema", schema: MISCONCEPTION_SCHEMA } },
