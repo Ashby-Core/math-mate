@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getAnnotations } from "@/app/queries/annotations";
 import { requireUserApi } from "@/app/queries/auth";
 import { getProblemById } from "@/app/queries/problems";
 import { isStudentEnrolled } from "@/app/queries/enrollments";
@@ -66,7 +67,7 @@ async function resumeOrCreateSession(
 
 /**
  * Opens a Problem in the Canvas tutor: creates or resumes the Student's
- * Session and returns the Problem with the stored Work to replay.
+ * Session and returns the Problem with the stored Work to replay and its Annotations.
  */
 export async function POST(req: NextRequest) {
   if (process.env.NODE_ENV === "production") return error(404, "Not found");
@@ -90,12 +91,15 @@ export async function POST(req: NextRequest) {
   const batches = await getWorkBatches(supabase, session.id);
   if (!batches) return error(500, "Could not load your Work");
 
+  const annotations = await getAnnotations(supabase, session.id);
+
   return NextResponse.json(
     toCanvasSessionResponse({
       sessionId: session.id,
       status: session.status,
       problem: found.problem,
       events: batches.flatMap((b) => b.events),
+      annotations: annotations ?? [],
     }),
   );
 }

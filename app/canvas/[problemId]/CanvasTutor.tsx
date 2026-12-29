@@ -2,18 +2,30 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/app/components/ui/button";
+import type { CheckIntent } from "@/app/tutor/check";
 import {
   clusterRegions,
   replay,
+  strokeBounds,
   strokesAt,
   undoActions,
+  unionRects,
   type Point,
   type Stroke,
   type StrokeTool,
 } from "@/lib/work";
-import { drawProblem, drawRegions, drawStroke, problemBottom, WIDTH } from "./draw";
+import AnnotationNotes from "./AnnotationNotes";
+import {
+  drawHighlight,
+  drawProblem,
+  drawRegions,
+  drawStroke,
+  problemBottom,
+  WIDTH,
+} from "./draw";
 import { createPointerGate } from "./pointerGate";
 import { renderSnapshot } from "./renderSnapshot";
+import { useTutor } from "./useTutor";
 import { useWorkLog } from "./useWorkLog";
 import type { SyncStatus } from "./workSync";
 
@@ -50,7 +62,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const strokesRef = useRef<Stroke[]>([]);
   const commitRef = useRef(() => {});
 
-  const { session, events, eventsRef, append, syncStatus, error, retry } = useWorkLog(
+  const { session, events, eventsRef, append, saveAll, syncStatus, error, retry } = useWorkLog(
     problemId,
     () => commitRef.current(),
   );
@@ -60,6 +72,36 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   const problem = session?.problem.questionContent ?? "";
   const readOnly =
     session?.status !== "active" || syncStatus === "conflict" || syncStatus === "inactive";
+
+  const { greeting, annotations, message, checking, check } = useTutor({
+    session,
+    problem,
+    eventsRef,
+    saveAll,
+  });
+  // Each note with the box around whatever is left of the strokes it points at.
+  const anchored = useMemo(
+    () =>
+      annotations
+        .filter((note) => note.anchoredItemIds.length > 0)
+        // Numbered before erased ones drop out, so a note keeps its number.
+        .map((note, index) => ({ ...note, number: index + 1 }))
+        .flatMap((note) => {
+          const remaining = strokes.filter((stroke) => note.anchoredItemIds.includes(stroke.id));
+          if (!remaining.length) return [];
+          return [{ ...note, bounds: unionRects(remaining.map(strokeBounds)) }];
+        }),
+    [annotations, strokes],
+  );
+  const unanchored = annotations.filter((note) => note.anchoredItemIds.length === 0);
+
+  const [openId, setOpenId] = useState<string | null>(null);
+  const newestId = annotations.at(-1)?.id ?? null;
+  useEffect(() => setOpenId(newestId), [newestId]);
+  const highlighted = useMemo(
+    () => new Set(anchored.find((note) => note.id === openId)?.anchoredItemIds),
+    [anchored, openId],
+  );
 
   const regions = useMemo(
     () => (showRegions ? clusterRegions(strokes) : []),
@@ -102,6 +144,11 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
     const current = drawingRef.current;
     onTiles((ctx) => {
       drawProblem(ctx, problem);
+      strokesRef.current.forEach((stroke) => {
+        if (highlighted.has(stroke.id) && !current?.erased.has(stroke.id)) {
+          drawHighlight(ctx, stroke);
+        }
+      });
       strokesRef.current.forEach((s) => {
         if (!current?.erased.has(s.id)) drawStroke(ctx, s);
       });
@@ -110,7 +157,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
       }
       drawRegions(ctx, regions);
     });
-  }, [scale, problem, regions, onTiles]);
+  }, [scale, problem, regions, highlighted, onTiles]);
 
   useEffect(redraw, [redraw, strokes, tileCount]);
 
@@ -162,6 +209,12 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
   }
   commitRef.current = commit;
 
+  /** Asks for a Check of the Work, including a stroke not yet lifted. */
+  function ask(intent: CheckIntent) {
+    commit();
+    void check(intent);
+  }
+
   function onPointerDown(e: React.PointerEvent) {
     const kind = e.pointerType as StrokeTool;
     if (kind === "mouse" && e.button !== 0) return;
@@ -176,6 +229,7 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
       redraw();
     }
     if (action === "pan" || readOnly) return;
+    setOpenId(null);
 
     const erasing = tool === "eraser" || (e.buttons & ERASER_BUTTON) !== 0;
     const point = toPoint(e.nativeEvent);
@@ -269,33 +323,61 @@ export default function CanvasTutor({ problemId }: { problemId: string }) {
         >
           Show Regions
         </Button>
+        <Button size="sm" disabled={readOnly || checking} onClick={() => ask("verify")}>
+          Check my work
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={readOnly || checking}
+          onClick={() => ask("stuck")}
+        >
+          I&apos;m stuck
+        </Button>
         <span role="status" className="ml-auto text-xs text-gray-500">
-          {session.status === "active" ? STATUS_TEXT[syncStatus] : "This Session is over."}
+          {checking
+            ? "The Tutor is looking…"
+            : session.status === "active"
+              ? STATUS_TEXT[syncStatus]
+              : "This Session is over."}
         </span>
       </div>
 
       <h1 className="sr-only">{problem}</h1>
-      <div
-        ref={surfaceRef}
-        aria-label="Canvas"
-        className="touch-none select-none overflow-hidden rounded border bg-white shadow-sm [-webkit-touch-callout:none]"
-        style={{ cursor: tool === "eraser" ? "cell" : "crosshair" }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        {Array.from({ length: tileCount }, (_, i) => (
-          <canvas
-            key={i}
-            ref={(el) => {
-              tilesRef.current[i] = el;
-            }}
-            className="block w-full"
-            style={{ height: TILE_HEIGHT * scale }}
-          />
-        ))}
+      <div aria-live="polite" className="mb-2 space-y-2 text-sm text-gray-800">
+        {[greeting, ...unanchored.map((note) => note.note), message].map(
+          (text, index) =>
+            text && (
+              <p key={index} className="rounded border border-amber-300 bg-amber-50 p-2">
+                {text}
+              </p>
+            ),
+        )}
+      </div>
+      <div className="relative">
+        <AnnotationNotes notes={anchored} scale={scale} openId={openId} onOpen={setOpenId} />
+        <div
+          ref={surfaceRef}
+          aria-label="Canvas"
+          className="touch-none select-none overflow-hidden rounded border bg-white shadow-sm [-webkit-touch-callout:none]"
+          style={{ cursor: tool === "eraser" ? "cell" : "crosshair" }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {Array.from({ length: tileCount }, (_, i) => (
+            <canvas
+              key={i}
+              ref={(el) => {
+                tilesRef.current[i] = el;
+              }}
+              className="block w-full"
+              style={{ height: TILE_HEIGHT * scale }}
+            />
+          ))}
+        </div>
       </div>
 
       {snapshot && (

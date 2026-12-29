@@ -6,6 +6,7 @@ import {
   type WorkAction,
   type WorkEvent,
 } from "@/lib/work";
+import type { Annotation } from "@/app/queries/annotations";
 import type { SessionStatus } from "@/app/tutor/stateMachine";
 import {
   createWorkSync,
@@ -43,6 +44,7 @@ type Session = {
   sessionId: string;
   status: SessionStatus;
   problem: { id: string; questionContent: string };
+  annotations: Annotation[];
 };
 
 async function sendBatch(sessionId: string, events: EncodedEvent[]): Promise<SendResult> {
@@ -161,7 +163,13 @@ export function useWorkLog(problemId: string, beforeHidden: () => void) {
     sync.add(added).catch((err) => console.error("Error buffering Work:", err));
   }, []);
 
+  /** Resolves to whether the server now has every event written so far. */
+  const saveAll = useCallback(
+    async () => (await syncRef.current?.flushAll()) === "saved",
+    [],
+  );
+
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  return { session, events, eventsRef, append, syncStatus, error, retry };
+  return { session, events, eventsRef, append, saveAll, syncStatus, error, retry };
 }

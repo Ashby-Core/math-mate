@@ -282,7 +282,7 @@ const TALL = 2.5;
 const FLAT = 6;
 const DEFAULT_CHARACTER_HEIGHT = 30;
 
-function strokeBounds(s: Stroke): Rect {
+export function strokeBounds(s: Stroke): Rect {
   const xs = s.points.map((p) => p.x);
   const ys = s.points.map((p) => p.y);
   const pad = s.width / 2;

@@ -284,3 +284,38 @@ export async function setCompletionSummary(
   return true;
 }
 
+
+/**
+ * Claims the Session's opening greeting. True for exactly one caller, false if
+ * it was already claimed, null on error.
+ */
+export async function claimGreeting(
+  supabase: SupabaseClient,
+  sessionId: string,
+): Promise<boolean | null> {
+  const { data, error } = await supabase
+    .from("tutoring_sessions")
+    .update({ greeted_at: new Date().toISOString() })
+    .eq("id", sessionId)
+    .is("greeted_at", null)
+    .select("id");
+
+  if (error || !data) {
+    console.error("Error claiming greeting:", error?.message);
+    return null;
+  }
+  return data.length > 0;
+}
+
+/** Gives back a claimed greeting that never reached the Student. */
+export async function releaseGreeting(
+  supabase: SupabaseClient,
+  sessionId: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("tutoring_sessions")
+    .update({ greeted_at: null })
+    .eq("id", sessionId);
+
+  if (error) console.error("Error releasing greeting:", error.message);
+}

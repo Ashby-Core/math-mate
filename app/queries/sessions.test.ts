@@ -9,6 +9,8 @@ import {
   getSessionStatusesByAssignment,
   setCompletionSummary,
   updateSessionState,
+  claimGreeting,
+  releaseGreeting,
 } from "./sessions";
 
 beforeEach(() => {
@@ -309,5 +311,27 @@ describe("setCompletionSummary", () => {
   it("returns false on error", async () => {
     const { client } = fakeSupabase({ error: { message: "boom" } });
     expect(await setCompletionSummary(client, "s1", "recap")).toBe(false);
+  });
+});
+
+describe("claimGreeting", () => {
+  it("claims a greeting nobody has", async () => {
+    const { client, chains } = fakeSupabase({ data: [{ id: "s1" }] });
+    expect(await claimGreeting(client, "s1")).toBe(true);
+    expect(chains[0].is).toHaveBeenCalledWith("greeted_at", null);
+  });
+
+  it("is false once claimed, and null on error", async () => {
+    expect(await claimGreeting(fakeSupabase({ data: [] }).client, "s1")).toBe(false);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await claimGreeting(fakeSupabase({ error: { message: "boom" } }).client, "s1")).toBeNull();
+  });
+});
+
+describe("releaseGreeting", () => {
+  it("clears the claim", async () => {
+    const { client, chains } = fakeSupabase({ error: null });
+    await releaseGreeting(client, "s1");
+    expect(chains[0].update).toHaveBeenCalledWith({ greeted_at: null });
   });
 });

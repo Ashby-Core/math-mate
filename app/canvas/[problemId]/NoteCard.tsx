@@ -1,0 +1,90 @@
+import { useRef, type ReactElement } from "react";
+import { PIN_SIZE } from "./noteLayout";
+
+export const NOTE_WIDTH = 260;
+/** How far a press must travel, in screen pixels, to be a drag rather than a tap. */
+const DRAG_SLOP = 5;
+/** Where on a card's height the line from its pin ends. */
+const LINE_END = 18;
+
+type Spot = { x: number; y: number };
+
+type NoteCardProps = {
+  number: number;
+  note: string;
+  /** The centre of the note's pin, in screen pixels. */
+  pin: Spot;
+  /** Where the card sits until dragged, in screen pixels. */
+  home: Spot;
+  /** How far it has been dragged, in Canvas units so it survives resizing. */
+  offset: Spot | undefined;
+  scale: number;
+  canvasWidth: number;
+  onDrag: (offset: Spot) => void;
+  onClose: () => void;
+};
+
+type NoteCardOutput = ReactElement;
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
+
+/** An open note. Dragged off its spot, it stays joined to its pin by a line. */
+export default function NoteCard({
+  number,
+  note,
+  pin,
+  home,
+  offset,
+  scale,
+  canvasWidth,
+  onDrag,
+  onClose,
+}: NoteCardProps): NoteCardOutput {
+  const pressRef = useRef<{ x: number; y: number; from: Spot; dragged: boolean } | null>(null);
+  // Kept on the Canvas, so a note can't be dragged somewhere it can't be reached.
+  const left = clamp(home.x + (offset?.x ?? 0) * scale, 0, canvasWidth - PIN_SIZE * 2);
+  const top = Math.max(0, home.y + (offset?.y ?? 0) * scale);
+
+  return (
+    <>
+      {offset && (
+        <svg className="pointer-events-none absolute inset-0 z-[1] h-full w-full overflow-visible">
+          <line
+            x1={pin.x}
+            y1={pin.y}
+            x2={clamp(pin.x, left, left + NOTE_WIDTH)}
+            y2={top + LINE_END}
+            className="stroke-amber-500"
+            strokeWidth={1.5}
+          />
+        </svg>
+      )}
+      <button
+        type="button"
+        aria-label={`Close note ${number}`}
+        className="absolute z-[2] cursor-grab touch-none select-none rounded border border-amber-300 bg-amber-50 p-2 text-left text-sm text-gray-800 shadow active:cursor-grabbing"
+        style={{ left, top, width: NOTE_WIDTH }}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const from = { x: (left - home.x) / scale, y: (top - home.y) / scale };
+          pressRef.current = { x: e.clientX, y: e.clientY, from, dragged: false };
+        }}
+        onPointerMove={(e) => {
+          const press = pressRef.current;
+          if (!press || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          const moved = { x: e.clientX - press.x, y: e.clientY - press.y };
+          press.dragged ||= Math.hypot(moved.x, moved.y) > DRAG_SLOP;
+          if (!press.dragged) return;
+          onDrag({ x: press.from.x + moved.x / scale, y: press.from.y + moved.y / scale });
+        }}
+        onClick={(e) => {
+          // A drag ends in a click too; `detail` is 0 for one from the keyboard.
+          if (e.detail !== 0 && pressRef.current?.dragged) return;
+          onClose();
+        }}
+      >
+        {note || "…"}
+      </button>
+    </>
+  );
+}

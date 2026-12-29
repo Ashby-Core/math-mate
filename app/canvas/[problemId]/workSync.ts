@@ -54,6 +54,7 @@ export function createWorkSync(args: {
   let running: Promise<SyncStatus> | null = null;
   let stopped: "conflict" | "inactive" | null = null;
   let addedSincePass = 0;
+  let buffering: Promise<unknown> = Promise.resolve();
 
   async function drain(): Promise<SyncStatus> {
     for (;;) {
@@ -90,8 +91,17 @@ export function createWorkSync(args: {
   return {
     flush,
     flushNow: report,
+    /** Sends everything added so far, including what is still being buffered. */
+    async flushAll(): Promise<SyncStatus> {
+      await buffering;
+      // A pass already running may have read the buffer before those events.
+      await running;
+      return flush();
+    },
     async add(events: WorkEvent[]) {
-      await buffer.put(sessionId, encodeEvents(events));
+      const put = buffer.put(sessionId, encodeEvents(events));
+      buffering = Promise.allSettled([buffering, put]);
+      await put;
       addedSincePass += events.length;
       if (addedSincePass >= BATCH_EVENTS) void flush();
     },
