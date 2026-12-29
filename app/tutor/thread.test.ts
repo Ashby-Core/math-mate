@@ -7,7 +7,16 @@ const m = vi.hoisted(() => ({
   getLatestJudgment: vi.fn(),
   getThreadMessages: vi.fn(),
   insertThreadMessage: vi.fn(),
+  getGapExploration: vi.fn(),
+  saveGapExploration: vi.fn(),
+  updateMasteryCounts: vi.fn(),
 }));
+
+vi.mock("@/app/queries/gapExploration", () => ({
+  getGapExploration: m.getGapExploration,
+  saveGapExploration: m.saveGapExploration,
+}));
+vi.mock("@/app/queries/masteries", () => ({ updateMasteryCounts: m.updateMasteryCounts }));
 
 vi.mock("@/app/queries/checks", () => ({ getLatestJudgment: m.getLatestJudgment }));
 vi.mock("@/app/queries/threads", () => ({
@@ -80,6 +89,8 @@ beforeEach(() => {
   ]);
   m.getLatestJudgment.mockResolvedValue(judgment("3x = 15", "LATEST-EXPLANATION"));
   m.insertThreadMessage.mockResolvedValue("m3");
+  m.getGapExploration.mockResolvedValue({ exploring: null, countedTopicIds: [] });
+  m.saveGapExploration.mockResolvedValue(true);
 });
 
 describe("handleThreadReply", () => {
@@ -154,5 +165,145 @@ describe("handleThreadReply", () => {
     const { anthropic, stream } = fakeAnthropic(["Why?"]);
     await expect(send(anthropic)).rejects.toThrow();
     expect(stream).not.toHaveBeenCalled();
+  });
+});
+
+describe("handleThreadReply — Gap practice", () => {
+  const gap = { topicId: "t1", topicName: "Fractions", annotationId: "a1" };
+  const exploring = (state: object = {}) =>
+    m.getGapExploration.mockResolvedValue({ exploring: gap, countedTopicIds: [], ...state });
+  const savedState = () => m.saveGapExploration.mock.calls[0]?.[3];
+
+  /** A fake Anthropic whose judge returns `verdict`. */
+  function judging(
+    verdict: { isAttempt: boolean; correct: boolean },
+    stopReason = "end_turn",
+  ) {
+    const { anthropic, stream } = fakeAnthropic(["Nice."]);
+    const create = vi.fn(async () => ({
+      stop_reason: stopReason,
+      content: [{ type: "text", text: JSON.stringify(verdict) }],
+    }));
+    Object.assign(anthropic.beta.messages, { create });
+    return { anthropic, stream, create };
+  }
+  const right = { isAttempt: true, correct: true };
+  const wrong = { isAttempt: true, correct: false };
+
+  it("judges the answer with the text-only judge, against the practice question", async () => {
+    exploring();
+    const { anthropic, create } = judging(right);
+    await send(anthropic, { text: "a quarter" });
+    const [request] = create.mock.calls[0] as unknown as [Record<string, unknown>];
+    expect(request).toMatchObject({
+      model: "claude-haiku-5-5",
+      output_config: { effort: "low", format: { type: "json_schema" } },
+    });
+    for (const part of ["Fractions", "What happened to the 5?", "a quarter"]) {
+      expect(JSON.stringify(request)).toContain(part);
+    }
+    expect(JSON.stringify(request)).not.toContain('"image"');
+  });
+
+  it.each([
+    ["right", right, true],
+    ["wrong", wrong, false],
+  ])("counts a %s first answer toward Mastery, before the reply", async (_, verdict, correct) => {
+    exploring();
+    const { anthropic, stream } = judging(verdict);
+    await send(anthropic);
+    expect(m.updateMasteryCounts.mock.calls).toEqual([[{}, "u1", "t1", correct]]);
+    expect(savedState().countedTopicIds).toEqual(["t1"]);
+    expect(stream).not.toHaveBeenCalled();
+  });
+
+  it("closes the Gap on a correct answer and keeps it open on a wrong one", async () => {
+    exploring();
+    await send(judging(right).anthropic);
+    expect(savedState().exploring).toBeNull();
+
+    m.saveGapExploration.mockClear();
+    await send(judging(wrong).anthropic);
+    expect(savedState().exploring).toEqual(gap);
+  });
+
+  it("counts no later answer, though a correct one still closes the Gap", async () => {
+    exploring({ countedTopicIds: ["t1"] });
+    await send(judging(right).anthropic);
+    expect(m.updateMasteryCounts).not.toHaveBeenCalled();
+    expect(savedState()).toEqual({ exploring: null, countedTopicIds: ["t1"] });
+  });
+
+  it("writes no Mastery when another request counted the answer first", async () => {
+    exploring();
+    m.saveGapExploration.mockResolvedValue(false);
+    await send(judging(right).anthropic);
+    expect(m.updateMasteryCounts).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a question rather than an answer", { isAttempt: false, correct: false }, "end_turn"],
+    ["a refused judgment", right, "refusal"],
+  ])("leaves the Gap untouched on %s", async (_, verdict, stopReason) => {
+    exploring();
+    const { anthropic, stream } = judging(verdict, stopReason);
+    await drain((await send(anthropic)).reply);
+    expect(m.updateMasteryCounts).not.toHaveBeenCalled();
+    expect(m.saveGapExploration).not.toHaveBeenCalled();
+    expect(stream).toHaveBeenCalled();
+  });
+
+  it("stores nothing if the judge can't be reached, so the answer can be sent again", async () => {
+    exploring();
+    const { anthropic, create } = judging(right);
+    create.mockRejectedValue(new Error("boom"));
+    await expect(send(anthropic)).rejects.toThrow("boom");
+    expect(m.insertThreadMessage).not.toHaveBeenCalled();
+    expect(m.updateMasteryCounts).not.toHaveBeenCalled();
+  });
+
+  it("never takes a Quick Reply for an answer", async () => {
+    exploring();
+    const { anthropic, create } = judging(right);
+    await send(anthropic, { quickReplyId: "explain_why" });
+    expect(create).not.toHaveBeenCalled();
+    expect(m.saveGapExploration).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the Student goes to fix their Work", "a1", { quickReplyId: "try_fixing" as const }],
+    ["the Student replies in another Thread", "a0", { text: "hi" }],
+  ])("closes the Gap without counting it when %s", async (_, annotationId, reply) => {
+    exploring({ exploring: { ...gap, annotationId } });
+    const { anthropic, create } = judging(right);
+    await send(anthropic, reply);
+    expect(create).not.toHaveBeenCalled();
+    expect(m.updateMasteryCounts).not.toHaveBeenCalled();
+    expect(savedState()).toEqual({ exploring: null, countedTopicIds: [] });
+  });
+
+  it("judges nothing in a Thread with no Gap open", async () => {
+    const { anthropic, create } = judging(right);
+    await send(anthropic);
+    expect(create).not.toHaveBeenCalled();
+    expect(m.saveGapExploration).not.toHaveBeenCalled();
+  });
+
+  it("fails before replying if the Gap state can't be read", async () => {
+    m.getGapExploration.mockResolvedValue(null);
+    const { anthropic, stream } = judging(right);
+    await expect(send(anthropic)).rejects.toThrow();
+    expect(stream).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [right, "and it is right"],
+    [wrong, "and it is not right"],
+    [{ isAttempt: false, correct: false }, "haven't answered yet"],
+  ])("tells the Tutor how the answer went (%o)", async (verdict, told) => {
+    exploring();
+    const { anthropic, stream } = judging(verdict);
+    await drain((await send(anthropic)).reply);
+    expect(JSON.stringify(stream.mock.calls[0])).toContain(told);
   });
 });
