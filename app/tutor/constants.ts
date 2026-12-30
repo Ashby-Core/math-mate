@@ -126,3 +126,9 @@ export const ANSWER_JUDGE_MAX_TOKENS = 1024;
 
 /** Longest reply a Student can type in a Thread, in characters. */
 export const MAX_THREAD_TEXT_CHARS = 500;
+
+/** The one message the Tutor sends unasked when a Canvas Session opens. */
+export function greetingMessage(firstName: string): string {
+  const salutation = firstName ? `Hi ${firstName}!` : "Hi!";
+  return `${salutation} Before you solve, you can mark up the problem (circle what's given, underline what's asked) if that helps. Ask for a Check whenever you want me to look.`;
+}

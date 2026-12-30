@@ -10,7 +10,6 @@ import {
   setCompletionSummary,
   updateSessionState,
   claimGreeting,
-  releaseGreeting,
 } from "./sessions";
 
 beforeEach(() => {
@@ -325,13 +324,5 @@ describe("claimGreeting", () => {
     expect(await claimGreeting(fakeSupabase({ data: [] }).client, "s1")).toBe(false);
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await claimGreeting(fakeSupabase({ error: { message: "boom" } }).client, "s1")).toBeNull();
-  });
-});
-
-describe("releaseGreeting", () => {
-  it("clears the claim", async () => {
-    const { client, chains } = fakeSupabase({ error: null });
-    await releaseGreeting(client, "s1");
-    expect(chains[0].update).toHaveBeenCalledWith({ greeted_at: null });
   });
 });
