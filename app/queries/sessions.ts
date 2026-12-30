@@ -306,16 +306,3 @@ export async function claimGreeting(
   }
   return data.length > 0;
 }
-
-/** Gives back a claimed greeting that never reached the Student. */
-export async function releaseGreeting(
-  supabase: SupabaseClient,
-  sessionId: string,
-): Promise<void> {
-  const { error } = await supabase
-    .from("tutoring_sessions")
-    .update({ greeted_at: null })
-    .eq("id", sessionId);
-
-  if (error) console.error("Error releasing greeting:", error.message);
-}

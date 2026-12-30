@@ -12,6 +12,8 @@ const m = vi.hoisted(() => ({
   isProblemUnlocked: vi.fn(),
   getWorkBatches: vi.fn(),
   getAnnotations: vi.fn(),
+  getThreadMessages: vi.fn(),
+  getFinalAnswerState: vi.fn(),
 }));
 
 vi.mock("@/app/queries/auth", () => ({ requireUserApi: m.requireUserApi }));
@@ -27,6 +29,9 @@ vi.mock("@/app/tutor/problemLock", () => ({ isProblemUnlocked: m.isProblemUnlock
 vi.mock("@/app/queries/workBatches", () => ({ getWorkBatches: m.getWorkBatches }));
 
 vi.mock("@/app/queries/annotations", () => ({ getAnnotations: m.getAnnotations }));
+vi.mock("@/app/queries/threads", () => ({ getThreadMessages: m.getThreadMessages }));
+
+vi.mock("@/app/queries/finalAnswers", () => ({ getFinalAnswerState: m.getFinalAnswerState }));
 
 import { POST } from "./route";
 
@@ -59,9 +64,31 @@ beforeEach(() => {
   m.createSession.mockResolvedValue({ id: "new" });
   m.getWorkBatches.mockResolvedValue([]);
   m.getAnnotations.mockResolvedValue([]);
+  m.getThreadMessages.mockResolvedValue([]);
+  m.getFinalAnswerState.mockResolvedValue({ readBack: null, judged: false, wrapUp: null });
 });
 
 describe("POST /api/canvas-sessions", () => {
+  it("returns a read-back still awaiting confirmation, with the Check that read it", async () => {
+    m.getResumableSession.mockResolvedValue({ id: "old", status: "active" });
+    m.getFinalAnswerState.mockResolvedValue({
+      readBack: { checkId: "check-1", value: "x = 7" },
+      judged: false,
+      wrapUp: null,
+    });
+    const res = await open();
+    expect(res.body).toMatchObject({
+      readBack: { checkId: "check-1", value: "x = 7" },
+      wrapUp: null,
+    });
+  });
+
+  it("returns a completed Session's wrap-up", async () => {
+    m.getResumableSession.mockResolvedValue({ id: "old", status: "completed" });
+    m.getFinalAnswerState.mockResolvedValue({ readBack: null, judged: true, wrapUp: "Done." });
+    expect((await open()).body).toMatchObject({ status: "completed", wrapUp: "Done." });
+  });
+
   it("creates a session and returns the Problem without its answer", async () => {
     const res = await open();
     expect(res.status).toBe(200);
@@ -71,6 +98,8 @@ describe("POST /api/canvas-sessions", () => {
       problem: { id: "p1", questionContent: "What is 3/4 + 1/8?" },
       events: [],
       annotations: [],
+      readBack: null,
+      wrapUp: null,
     });
     expect(res.text).not.toContain("7/8");
   });
@@ -91,10 +120,16 @@ describe("POST /api/canvas-sessions", () => {
     expect(m.createSession).not.toHaveBeenCalled();
   });
 
-  it("returns the Annotations already on the Work", async () => {
-    const note = { id: "a1", anchoredItemIds: [1], note: "Why?" };
-    m.getAnnotations.mockResolvedValue([note]);
-    expect((await open()).body.annotations).toEqual([note]);
+  it("returns the Annotations already on the Work, each with its Thread", async () => {
+    const note = (id: string) => ({ id, anchoredItemIds: [1], note: "Why?" });
+    const message = { id: "m1", author: "student", body: "I'm not sure" };
+    m.getAnnotations.mockResolvedValue([note("a1"), note("a2")]);
+    m.getThreadMessages.mockResolvedValue([{ ...message, annotationId: "a2" }]);
+    expect((await open()).body.annotations).toEqual([
+      { ...note("a1"), thread: [] },
+      { ...note("a2"), thread: [message] },
+    ]);
+    expect(m.getThreadMessages).toHaveBeenCalledWith({}, ["a1", "a2"]);
   });
 
   it("resumes the winner of a concurrent create", async () => {

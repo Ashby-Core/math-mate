@@ -1,4 +1,5 @@
 import { SupabaseClient } from "@supabase/supabase-js";
+import type { CheckJudgment } from "@/app/tutor/check";
 
 // `annotations` rows: Tutor notes anchored to items of the Work.
 
@@ -69,4 +70,39 @@ export async function setAnnotationNote(
     return false;
   }
   return true;
+}
+
+/** An Annotation as its Thread needs it. */
+export type ThreadAnnotation = {
+  id: string;
+  sessionId: string;
+  note: string;
+  /** The judgment of the Check that produced it. */
+  judgment: CheckJudgment | null;
+};
+
+/** Null if there is no such Annotation, its note never arrived, or on error. */
+export async function getThreadAnnotation(
+  supabase: SupabaseClient,
+  annotationId: string,
+): Promise<ThreadAnnotation | null> {
+  const { data, error } = await supabase
+    .from("annotations")
+    .select("id, session_id, note, checks(judgment)")
+    .eq("id", annotationId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Error fetching annotation:", error.message);
+    return null;
+  }
+  if (!data?.note) return null;
+  // Many-to-one, so one row, though the untyped client infers a list.
+  const check = data.checks as unknown as { judgment: CheckJudgment } | null;
+  return {
+    id: data.id,
+    sessionId: data.session_id,
+    note: data.note,
+    judgment: check?.judgment ?? null,
+  };
 }

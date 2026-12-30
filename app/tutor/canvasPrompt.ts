@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import type { CheckJudgment } from "./check";
 
 // Prompts for the Canvas tutor. Kept apart from the chat tutor's in
 // systemPrompt.ts, whose policy is about chat phases.
@@ -24,3 +25,7 @@ export function canvasSystem(...blocks: string[]): Anthropic.TextBlockParam[] {
     ...blocks.map((text) => ({ type: "text" as const, text })),
   ];
 }
+
+/** What a judgment read in each Region, one line each; empty if it read none. */
+export const regionReadings = (judgment: CheckJudgment | null) =>
+  judgment?.transcription.map((entry) => `- Region ${entry.ref}: ${entry.reads}`).join("\n") ?? "";

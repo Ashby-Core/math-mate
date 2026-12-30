@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
-import { encodeEvents } from "@/lib/work";
+import { encodeEvents, RENDERER_VERSION } from "@/lib/work";
 
 const m = vi.hoisted(() => ({
   requireUserApi: vi.fn(),
@@ -9,6 +9,12 @@ const m = vi.hoisted(() => ({
   buildProfile: vi.fn(),
   getWorkBatches: vi.fn(),
   handleCheck: vi.fn(),
+  after: vi.fn(),
+}));
+
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: m.after,
 }));
 
 vi.mock("@/app/queries/auth", () => ({ requireUserApi: m.requireUserApi }));
@@ -47,7 +53,7 @@ const stroke = (seq: number, y: number) => ({
 const body = (over = {}) => ({
   intent: "verify",
   uptoSeq: 2,
-  rendererVersion: 1,
+  rendererVersion: RENDERER_VERSION,
   tiles: ["iVBORw0KGgo="],
   ...over,
 });
@@ -117,7 +123,7 @@ describe("POST /api/sessions/[id]/check — guards", () => {
   });
 
   it.each([
-    ["an unknown intent", { intent: "final_answer" }],
+    ["an unknown intent", { intent: "guess" }],
     ["no tiles", { tiles: [] }],
     ["a tile that isn't base64", { tiles: ["not base64!"] }],
     ["a fractional seq", { uptoSeq: 1.5 }],
@@ -154,11 +160,28 @@ describe("POST /api/sessions/[id]/check — the Check", () => {
     const res = await send();
     expect(res.headers.get("Content-Type")).toBe("application/x-ndjson");
     expect(await frames(res)).toEqual([
-      { type: "meta", annotationId: "a1", anchoredItemIds: [2], status: "active" },
+      {
+        type: "meta",
+        annotationId: "a1",
+        anchoredItemIds: [2],
+        status: "active",
+        readBack: null,
+      },
       { type: "token", text: "What about " },
       { type: "token", text: "this step?" },
       { type: "done" },
     ]);
+  });
+
+  it("sends the read-back of a Final Answer in meta", async () => {
+    m.handleCheck.mockResolvedValue({
+      annotation: null,
+      readBack: "x = 7",
+      reply: reply("I read your answer as x = 7, is that right?"),
+    });
+    const all = await frames(await send(body({ intent: "final_answer" })));
+    expect(all[0]).toMatchObject({ annotationId: null, readBack: "x = 7", status: "active" });
+    expect(m.handleCheck.mock.calls[0][1]).toMatchObject({ intent: "final_answer" });
   });
 
   it("keeps the answer and the judgment off the wire", async () => {
@@ -178,6 +201,14 @@ describe("POST /api/sessions/[id]/check — the Check", () => {
     const all = await frames(await send());
     expect(all.map((f) => f.type)).toEqual(["meta", "token", "error"]);
     expect(all.at(-1).message).toBe("Reply stream failed");
+  });
+
+  it("keeps the request alive for the detached Misconception pipeline", async () => {
+    const misconceptionPromise = Promise.resolve();
+    m.handleCheck.mockResolvedValue({ annotation: null, reply: reply(), misconceptionPromise });
+    await send();
+    expect(m.after).toHaveBeenCalledTimes(1);
+    expect(m.after.mock.calls[0][0]()).toBe(misconceptionPromise);
   });
 
   it("500s when the Check fails before streaming", async () => {

@@ -5,8 +5,10 @@ const nextConfig: NextConfig = {
     domains: ['placehold.co']
   },
 
-  webpack: (config) => {
+  webpack: (config, { isServer }) => {
     config.module.exprContextCritical = false;
+    // MathLive only runs in a browser and offers no server build to resolve.
+    if (isServer) config.resolve.alias.mathlive$ = false;
     return config;
   },
 };

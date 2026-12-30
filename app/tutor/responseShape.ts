@@ -1,7 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { Problem, StudentProfile } from "@/app/types";
 import type { EncodedEvent } from "@/lib/work";
-import type { Annotation } from "@/app/queries/annotations";
+import type { AnnotationWithThread, ThreadMessage } from "@/app/queries/threads";
+import type { ReadBack } from "@/app/queries/finalAnswers";
 import { classifyTopic, resolvePrerequisites } from "./gaps";
 import { SESSION_SEED_MESSAGE } from "./conversation";
 import {
@@ -211,35 +212,58 @@ export function toSessionResponse(args: {
   };
 }
 
+const toWireMessage = ({ id, author, body }: ThreadMessage): ThreadMessage => ({
+  id,
+  author,
+  body,
+});
+
+/** The `meta` frame of a Thread reply: the Student's message as stored. */
+export function toThreadMeta(args: { annotationId: string; message: ThreadMessage }) {
+  return { annotationId: args.annotationId, message: toWireMessage(args.message) };
+}
+
 /** What the Canvas tutor receives on open: the Problem (never its answer), the stored Work and the notes on it. */
 export function toCanvasSessionResponse(args: {
   sessionId: string;
   status: SessionStatus;
   problem: Problem;
   events: EncodedEvent[];
-  annotations: Annotation[];
+  annotations: AnnotationWithThread[];
+  readBack: ReadBack | null;
+  wrapUp: string | null;
 }) {
   return {
     sessionId: args.sessionId,
     status: args.status,
     problem: { id: args.problem.id, questionContent: args.problem.questionContent },
     events: args.events,
-    annotations: args.annotations.map(({ id, anchoredItemIds, note }) => ({
+    annotations: args.annotations.map(({ id, anchoredItemIds, note, thread }) => ({
       id,
       anchoredItemIds,
       note,
+      thread: thread.map(toWireMessage),
     })),
+    readBack: args.readBack,
+    wrapUp: args.wrapUp,
   };
+}
+
+/** The `meta` frame of a confirmed or typed Final Answer. */
+export function toFinalAnswerMeta(args: { status: SessionStatus; readBack: ReadBack | null }) {
+  return { status: args.status, readBack: args.readBack };
 }
 
 /** The `meta` frame of a Check: where its note goes, and nothing of the judgment. */
 export function toCheckMeta(args: {
   annotation: { id: string; anchoredItemIds: number[] } | null;
   status: SessionStatus;
+  readBack?: ReadBack | null;
 }) {
   return {
     annotationId: args.annotation?.id ?? null,
     anchoredItemIds: args.annotation?.anchoredItemIds ?? [],
     status: args.status,
+    readBack: args.readBack ?? null,
   };
 }

@@ -30,11 +30,11 @@ export const CHECK_IMAGE_LIMITS = { maxEdge: 2576, maxTokens: 4784, patch: 28 };
 /** Text-only model that writes the Tutor's reply from a Check's judgment. */
 export const REPLY_MODEL = "claude-sonnet-5-6";
 
-/** Haiku model that judges a Gap practice answer typed in a Thread. */
+/** Haiku model that judges typed answers: a Gap practice answer, or a Final Answer. */
 export const CANVAS_JUDGE_MODEL = "claude-haiku-5-5";
 
 /**
- * `output_config.effort` for the Check and reply calls. Always set explicitly,
+ * `output_config.effort` for the Canvas tutor's calls. Always set explicitly,
  * since the model's own default is higher. Low keeps a Check within a couple of
  * seconds.
  */
@@ -60,7 +60,7 @@ export const WEAKNESS_MATCH_CRITERION =
   "the same underlying conceptual error, even if worded differently, not just the same general topic";
 
 /** What a Student can ask a Check for. */
-export const CHECK_INTENTS = ["verify", "stuck"] as const;
+export const CHECK_INTENTS = ["verify", "stuck", "final_answer"] as const;
 
 /** Most images one Check may send; enough for a very long Canvas. */
 export const MAX_SNAPSHOT_TILES = 20;
@@ -71,8 +71,64 @@ export const MAX_TILE_CHARS = 5_000_000;
 /** Ceiling on a Check's judgment, thinking included; a cost guard. */
 export const CHECK_MAX_TOKENS = 8000;
 
+/** Ceiling on a practice answer's judgment, thinking included. */
+export const CANVAS_JUDGE_MAX_TOKENS = 2048;
+
 /** Ceiling on a streamed Canvas tutor message, thinking included. */
 export const CANVAS_REPLY_MAX_TOKENS = 2048;
 
-/** How long a Check's snapshot images are kept. */
-export const SNAPSHOT_RETENTION_DAYS = 30;
+export type RetentionPolicy = {
+  /** Days a Check's snapshot images are kept before the cleanup job deletes them. */
+  snapshotDays: number;
+  /** How long Work event logs are kept in full. */
+  fullWorkLogs: "school_year";
+  /** What each Session's log is reduced to after that. */
+  reducedWorkLogs: "check_states_and_final_work";
+};
+
+/**
+ * What Student data is kept, and for how long. No job reduces Work logs yet, so
+ * only `snapshotDays` is acted on.
+ */
+export const RETENTION_POLICY: RetentionPolicy = {
+  snapshotDays: 30,
+  fullWorkLogs: "school_year",
+  reducedWorkLogs: "check_states_and_final_work",
+};
+
+/**
+ * The fixed replies a Student can tap in a Thread. Never generated per Problem,
+ * so one can't carry part of an answer.
+ */
+export const QUICK_REPLIES = [
+  { id: "not_sure", label: "I'm not sure" },
+  { id: "explain_why", label: "Can you explain why?" },
+  { id: "try_fixing", label: "I'll try fixing it" },
+] as const;
+
+/** The fixed replies to the Tutor's read-back of a Final Answer. */
+export const FINAL_ANSWER_REPLIES = {
+  confirm: "Yes, that's my answer",
+  correct: "No, let me type it",
+} as const;
+
+export const readBackQuestion = (value: string) =>
+  `I read your answer as ${value}, is that right?`;
+
+/** Shown on a completed Session whose own wrap-up never arrived in full. */
+export const WRAP_UP_FALLBACK = "That's the right answer, so this Problem is complete. Well done.";
+
+/** Longest Final Answer a Student can type, in characters. */
+export const MAX_FINAL_ANSWER_CHARS = 200;
+
+/** Ceiling on the answer judge's verdict, thinking included. */
+export const ANSWER_JUDGE_MAX_TOKENS = 1024;
+
+/** Longest reply a Student can type in a Thread, in characters. */
+export const MAX_THREAD_TEXT_CHARS = 500;
+
+/** The one message the Tutor sends unasked when a Canvas Session opens. */
+export function greetingMessage(firstName: string): string {
+  const salutation = firstName ? `Hi ${firstName}!` : "Hi!";
+  return `${salutation} Before you solve, you can mark up the problem (circle what's given, underline what's asked) if that helps. Ask for a Check whenever you want me to look.`;
+}

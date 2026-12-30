@@ -6,7 +6,8 @@ import {
   type WorkAction,
   type WorkEvent,
 } from "@/lib/work";
-import type { Annotation } from "@/app/queries/annotations";
+import type { ReadBack } from "@/app/queries/finalAnswers";
+import type { AnnotationWithThread } from "@/app/queries/threads";
 import type { SessionStatus } from "@/app/tutor/stateMachine";
 import {
   createWorkSync,
@@ -44,7 +45,9 @@ type Session = {
   sessionId: string;
   status: SessionStatus;
   problem: { id: string; questionContent: string };
-  annotations: Annotation[];
+  annotations: AnnotationWithThread[];
+  readBack: ReadBack | null;
+  wrapUp: string | null;
 };
 
 async function sendBatch(sessionId: string, events: EncodedEvent[]): Promise<SendResult> {

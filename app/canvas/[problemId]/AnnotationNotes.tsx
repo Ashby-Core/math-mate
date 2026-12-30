@@ -1,15 +1,17 @@
 import { useState, type ReactElement } from "react";
-import type { Annotation } from "@/app/queries/annotations";
+import type { AnnotationWithThread } from "@/app/queries/threads";
 import type { Rect } from "@/lib/work";
 import { WIDTH } from "./draw";
 import NoteCard, { NOTE_WIDTH } from "./NoteCard";
 import { cardSpot, pinSpots, PIN_SIZE } from "./noteLayout";
+import type { ThreadControls } from "./Thread";
 
 type AnnotationNotesProps = {
-  notes: (Annotation & { number: number; bounds: Rect })[];
+  notes: (AnnotationWithThread & { number: number; bounds: Rect })[];
   scale: number;
   openId: string | null;
   onOpen: (id: string | null) => void;
+  controls: ThreadControls;
 };
 
 type AnnotationNotesOutput = ReactElement;
@@ -20,6 +22,7 @@ export default function AnnotationNotes({
   scale,
   openId,
   onOpen,
+  controls,
 }: AnnotationNotesProps): AnnotationNotesOutput {
   /** How far each note has been dragged, in Canvas units. Kept while it is closed. */
   const [offsets, setOffsets] = useState<Record<string, { x: number; y: number }>>({});
@@ -55,8 +58,11 @@ export default function AnnotationNotes({
       {open && (
         <NoteCard
           key={open.id}
+          annotationId={open.id}
           number={open.number}
           note={open.note}
+          thread={open.thread}
+          controls={controls}
           pin={pins[openIndex]}
           home={cardSpot(boxes[openIndex], NOTE_WIDTH, canvasWidth)}
           offset={offsets[open.id]}

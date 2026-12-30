@@ -1,17 +1,19 @@
-import { useRef, type ReactElement } from "react";
-import { PIN_SIZE } from "./noteLayout";
+import type { ReactElement } from "react";
+import type { ThreadMessage } from "@/app/queries/threads";
+import NoteCardHeader from "./NoteCardHeader";
+import { PIN_SIZE, type Spot } from "./noteLayout";
+import Thread, { type ThreadControls } from "./Thread";
 
-export const NOTE_WIDTH = 260;
-/** How far a press must travel, in screen pixels, to be a drag rather than a tap. */
-const DRAG_SLOP = 5;
+export const NOTE_WIDTH = 280;
 /** Where on a card's height the line from its pin ends. */
 const LINE_END = 18;
 
-type Spot = { x: number; y: number };
-
 type NoteCardProps = {
+  annotationId: string;
   number: number;
   note: string;
+  thread: ThreadMessage[];
+  controls: ThreadControls;
   /** The centre of the note's pin, in screen pixels. */
   pin: Spot;
   /** Where the card sits until dragged, in screen pixels. */
@@ -30,8 +32,11 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 
 /** An open note. Dragged off its spot, it stays joined to its pin by a line. */
 export default function NoteCard({
+  annotationId,
   number,
   note,
+  thread,
+  controls,
   pin,
   home,
   offset,
@@ -40,7 +45,6 @@ export default function NoteCard({
   onDrag,
   onClose,
 }: NoteCardProps): NoteCardOutput {
-  const pressRef = useRef<{ x: number; y: number; from: Spot; dragged: boolean } | null>(null);
   // Kept on the Canvas, so a note can't be dragged somewhere it can't be reached.
   const left = clamp(home.x + (offset?.x ?? 0) * scale, 0, canvasWidth - PIN_SIZE * 2);
   const top = Math.max(0, home.y + (offset?.y ?? 0) * scale);
@@ -59,32 +63,22 @@ export default function NoteCard({
           />
         </svg>
       )}
-      <button
-        type="button"
-        aria-label={`Close note ${number}`}
-        className="absolute z-[2] cursor-grab touch-none select-none rounded border border-amber-300 bg-amber-50 p-2 text-left text-sm text-gray-800 shadow active:cursor-grabbing"
+      <div
+        role="group"
+        aria-label={`Note ${number}`}
+        className="absolute z-[2] space-y-2 rounded border border-amber-300 bg-amber-50 p-2 text-left text-sm text-gray-800 shadow"
         style={{ left, top, width: NOTE_WIDTH }}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          const from = { x: (left - home.x) / scale, y: (top - home.y) / scale };
-          pressRef.current = { x: e.clientX, y: e.clientY, from, dragged: false };
-        }}
-        onPointerMove={(e) => {
-          const press = pressRef.current;
-          if (!press || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-          const moved = { x: e.clientX - press.x, y: e.clientY - press.y };
-          press.dragged ||= Math.hypot(moved.x, moved.y) > DRAG_SLOP;
-          if (!press.dragged) return;
-          onDrag({ x: press.from.x + moved.x / scale, y: press.from.y + moved.y / scale });
-        }}
-        onClick={(e) => {
-          // A drag ends in a click too; `detail` is 0 for one from the keyboard.
-          if (e.detail !== 0 && pressRef.current?.dragged) return;
-          onClose();
-        }}
       >
-        {note || "…"}
-      </button>
+        <NoteCardHeader
+          number={number}
+          position={{ x: (left - home.x) / scale, y: (top - home.y) / scale }}
+          scale={scale}
+          onDrag={onDrag}
+          onClose={onClose}
+        />
+        <p>{note || "…"}</p>
+        <Thread annotationId={annotationId} messages={thread} controls={controls} />
+      </div>
     </>
   );
 }

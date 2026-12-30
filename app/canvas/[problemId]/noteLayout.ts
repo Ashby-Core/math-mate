@@ -5,7 +5,7 @@ import type { Rect } from "@/lib/work";
 export const PIN_SIZE = 26;
 const GAP = 12;
 
-type Spot = { x: number; y: number };
+export type Spot = { x: number; y: number };
 
 /**
  * The centre of each note's pin: just off the top-left corner of its strokes,

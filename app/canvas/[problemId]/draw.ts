@@ -1,4 +1,5 @@
-import type { Rect, Region, Stroke } from "@/lib/work";
+import { isTyped, type Rect, type Region, type Stroke, type WorkItem } from "@/lib/work";
+import { drawTypedMath } from "./typedMath";
 
 // Draws the Canvas in its own units: a fixed width, so Work lands in the same
 // place on every screen, and as tall as it needs to be.
@@ -64,12 +65,19 @@ export function drawStroke(
   ctx.stroke();
 }
 
-/** A marker band behind a stroke the Tutor is pointing at. */
-export function drawHighlight(
-  ctx: CanvasRenderingContext2D,
-  stroke: Pick<Stroke, "points" | "width">,
-) {
-  drawStroke(ctx, { points: stroke.points, width: stroke.width + 10 }, "#fde68a");
+export function drawItem(ctx: CanvasRenderingContext2D, item: WorkItem) {
+  if (isTyped(item)) drawTypedMath(ctx, item, "#111");
+  else drawStroke(ctx, item);
+}
+
+const HIGHLIGHT = "#fde68a";
+
+/** A marker band behind something the Tutor is pointing at. */
+export function drawHighlight(ctx: CanvasRenderingContext2D, item: WorkItem) {
+  if (isTyped(item)) {
+    ctx.fillStyle = HIGHLIGHT;
+    ctx.fillRect(item.x - 4, item.y - 4, item.w + 8, item.h + 8);
+  } else drawStroke(ctx, { points: item.points, width: item.width + 10 }, HIGHLIGHT);
 }
 
 const TAG_RADIUS = 9;

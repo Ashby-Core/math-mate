@@ -62,7 +62,7 @@ The **Student**'s marks on the **Problem** itself (circling what is given, under
 _Avoid_: Annotation (that is the **Tutor**'s), highlighting
 
 **Annotation**:
-A **Tutor** note anchored to a **Region** of the **Student**'s **Work**, produced by a **Check**.
+A **Tutor** note anchored to a **Region** of the **Student**'s **Work**, produced by a **Check**. It is _resolved_ once every stroke it is anchored to has been erased.
 _Avoid_: Comment, feedback, hint
 
 **Thread**:
@@ -74,7 +74,7 @@ One of a fixed set of replies the **Student** can tap in a **Thread** instead of
 _Avoid_: Chip, suggested reply
 
 **Check**:
-A **Student**'s request for the **Tutor** to look at their current **Work**, either to verify it or because they are stuck; apart from opening the **Session** and responding to a **Final Answer**, the Tutor speaks only in response to a Check.
+A **Student**'s request for the **Tutor** to look at their current **Work**: to verify it, because they are stuck, or to have their **Final Answer** read from it (the `final_answer` intent); apart from opening the **Session** and responding to a **Final Answer**, the Tutor speaks only in response to a Check.
 _Avoid_: Submit, help request, hint request
 
 **Final Answer**:

@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireUserApi } from "@/app/queries/auth";
-import { getProblemById } from "@/app/queries/problems";
 import { getProfileById } from "@/app/queries/profiles";
-import { claimGreeting, getSessionById, releaseGreeting } from "@/app/queries/sessions";
-import { getAnthropic } from "@/app/tutor/anthropic";
-import { streamGreeting } from "@/app/tutor/greeting";
+import { claimGreeting, getSessionById } from "@/app/queries/sessions";
+import { greetingMessage } from "@/app/tutor/constants";
+import { onlyMessage } from "@/app/tutor/replyStream";
 import { ndjsonResponse } from "@/lib/ndjson";
 
 export const runtime = "nodejs";
@@ -27,20 +26,11 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   if (session.studentId !== user.id) return error(403, "Forbidden");
   if (session.status !== "active") return new Response(null, { status: 204 });
 
-  const found = await getProblemById(supabase, session.problemId);
-  if (!found) return error(404, "Problem not found");
   const profile = await getProfileById(supabase, user.id);
 
   const claimed = await claimGreeting(supabase, sessionId);
   if (claimed === null) return error(500, "Internal error");
   if (!claimed) return new Response(null, { status: 204 });
 
-  return ndjsonResponse(
-    {},
-    streamGreeting(getAnthropic(), {
-      firstName: profile?.firstName ?? "",
-      question: found.problem.questionContent,
-    }),
-    () => releaseGreeting(supabase, sessionId),
-  );
+  return ndjsonResponse({}, onlyMessage(greetingMessage(profile?.firstName ?? "")));
 }
